@@ -422,6 +422,11 @@ ssd_set_active(struct ssd *ssd, bool active)
 		wlr_scene_node_set_enabled(
 			&ssd->border.subtrees[active_state].tree->node,
 			active == active_state);
+		if (ssd->border.subtrees[active_state].ring) {
+			wlr_scene_node_set_enabled(
+				&ssd->border.subtrees[active_state].ring->node,
+				active == active_state);
+		}
 		wlr_scene_node_set_enabled(
 			&ssd->titlebar.subtrees[active_state].tree->node,
 			active == active_state);

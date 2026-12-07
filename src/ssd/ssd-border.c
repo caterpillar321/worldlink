@@ -29,6 +29,8 @@ ssd_border_create(struct ssd *ssd)
 
 	ssd->border.tree = lab_wlr_scene_tree_create(ssd->tree);
 	wlr_scene_node_set_position(&ssd->border.tree->node, -theme->border_width, 0);
+	ssd->border.ring_tree = lab_wlr_scene_tree_create(view->scene_tree);
+	wlr_scene_node_raise_to_top(&ssd->border.ring_tree->node);
 
 	enum ssd_active_state active;
 	FOR_EACH_ACTIVE_STATE(active) {
@@ -62,12 +64,14 @@ ssd_border_create(struct ssd *ssd)
 		 * SekaiOS: 테두리는 고리 하나 — SceneFX 가 안쪽 상자(제목줄+내용)를 화면 픽셀로 반올림하고 그 바깥에
 		 * 고정 두께로 그린다 (scenefx 0003). 분수 배율에서도 늘 같은 두께, 모서리는 GPU 로 둥글게
 		 */
-		subtree->ring = lab_wlr_scene_rect_create(parent, 1, 1, color);
+		subtree->ring = lab_wlr_scene_rect_create(ssd->border.ring_tree, 1, 1, color);
 		wlr_scene_rect_set_sekai_ring(subtree->ring, theme->border_width);
+		wlr_scene_node_set_enabled(&subtree->ring->node, active);
 	}
 
 	if (view->maximized == VIEW_AXIS_BOTH) {
 		wlr_scene_node_set_enabled(&ssd->border.tree->node, false);
+		wlr_scene_node_set_enabled(&ssd->border.ring_tree->node, false);
 	}
 
 	if (view->current.width > 0 && view->current.height > 0) {
@@ -90,6 +94,7 @@ ssd_border_update(struct ssd *ssd)
 			&& ssd->border.tree->node.enabled) {
 		/* Disable borders on maximize */
 		wlr_scene_node_set_enabled(&ssd->border.tree->node, false);
+		wlr_scene_node_set_enabled(&ssd->border.ring_tree->node, false);
 		ssd->margin = ssd_thickness(ssd->view);
 	}
 
@@ -98,6 +103,7 @@ ssd_border_update(struct ssd *ssd)
 	} else if (!ssd->border.tree->node.enabled) {
 		/* And re-enabled them when unmaximized */
 		wlr_scene_node_set_enabled(&ssd->border.tree->node, true);
+		wlr_scene_node_set_enabled(&ssd->border.ring_tree->node, true);
 		ssd->margin = ssd_thickness(ssd->view);
 	}
 
@@ -148,6 +154,11 @@ ssd_border_update(struct ssd *ssd)
 		int r_in = MAX(rc.corner_radius - rbw, 0);
 		int rt = (top < 0 && !ssd->state.was_squared) ? r_in : 0;
 		int rb = ssd_sekai_bottom_radius(ssd) > 0 ? r_in : 0;   /* 내용 아래 모서리와 같은 조건 (ssd.c) */
+		/* 내용이 나중에 만들어지거나 올라가도 고리가 늘 맨 위 */
+		struct wlr_scene_node *rn = &ssd->border.ring_tree->node;
+		if (rn->parent && rn->link.next != &rn->parent->children) {
+			wlr_scene_node_raise_to_top(rn);
+		}
 		enum ssd_active_state st;
 		FOR_EACH_ACTIVE_STATE(st) {
 			struct ssd_border_subtree *sub = &ssd->border.subtrees[st];
@@ -155,8 +166,8 @@ ssd_border_update(struct ssd *ssd)
 			wlr_scene_node_set_enabled(&sub->right->node, false);
 			wlr_scene_node_set_enabled(&sub->top->node, false);
 			wlr_scene_node_set_enabled(&sub->bottom->node, false);
-			/* 테두리 나무는 (−bw, 0) 에 있다 — 안쪽 상자의 왼쪽이 창 내용 왼쪽(0)이 되게 */
-			wlr_scene_node_set_position(&sub->ring->node, rbw - m, top - m);
+			/* 고리 나무는 창 나무 원점(내용 왼쪽 위) — 안쪽 상자의 왼쪽이 0 이 되게 */
+			wlr_scene_node_set_position(&sub->ring->node, -m, top - m);
 			wlr_scene_rect_set_size(sub->ring, width + 2 * m, (height - top) + 2 * m);
 			wlr_scene_rect_set_corner_radii(sub->ring, (struct fx_corner_radii){
 				.top_left = rt, .top_right = rt, .bottom_left = rb, .bottom_right = rb });
@@ -236,6 +247,9 @@ ssd_border_destroy(struct ssd *ssd)
 	assert(ssd->border.tree);
 
 	wlr_scene_node_destroy(&ssd->border.tree->node);
+	if (ssd->border.ring_tree) {
+		wlr_scene_node_destroy(&ssd->border.ring_tree->node);
+	}
 	enum ssd_active_state active;
 	FOR_EACH_ACTIVE_STATE(active) {
 		for (int i = 0; i < 2; i++) {

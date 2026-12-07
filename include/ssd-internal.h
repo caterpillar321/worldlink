@@ -121,6 +121,12 @@ struct ssd {
 			/* SekaiOS: 테두리 고리 하나 (scenefx 0003) — 이것이 있으면 위 사각형 넷·귀퉁이 그림은 끈다 */
 			struct wlr_scene_rect *ring;
 		} subtrees[2]; /* indexed by enum ssd_active_state */
+		/*
+		 * SekaiOS: 고리 둘(활성·비활성)을 담는 나무 — 창 나무 맨 위(내용 위)에 둔다. SSD 나무는 내용 아래라,
+		 * SceneFX 가 불투명한 내용 영역을 분수 배율에서 올림으로 넓게 잡아 오른쪽·아래 고리 1px 을 가려진 것으로
+		 * 보고 안 그렸다. 고리는 내용 바깥만 그려 내용을 가리지 않는다
+		 */
+		struct wlr_scene_tree *ring_tree;
 	} border;
 
 	struct ssd_shadow_scene {
