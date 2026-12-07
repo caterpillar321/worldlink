@@ -28,6 +28,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <scenefx/types/wlr_scene.h>
+#include <scenefx/types/fx/clipped_region.h>
 #include <wlr/util/log.h>
 #include "common/border.h"
 #include "common/mem.h"
@@ -861,6 +862,8 @@ copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src, struct wlr_sce
 			if (c) {
 				wlr_scene_node_set_position(&c->node, child->x, child->y);
 				wlr_scene_rect_set_corner_radii(c, r->corners);
+				/* 아래 둥근 테두리(0012)는 안쪽을 잘라 낸 U 자 — 안 옮기면 복사본이 꽉 찬 띠로 보였다 */
+				wlr_scene_rect_set_clipped_region(c, r->clipped_region);
 			}
 			break;
 		}
