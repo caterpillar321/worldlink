@@ -58,14 +58,15 @@ static const char * const cursors_xdg[] = {
 	NULL,
 	"default",
 	"grab",
-	"nw-resize",
-	"n-resize",
-	"ne-resize",
-	"e-resize",
-	"se-resize",
-	"s-resize",
-	"sw-resize",
-	"w-resize"
+	/* SekaiOS: 윈도우·WorldLink 처럼 크기 조절은 양쪽 화살표 (한쪽 화살표+막대 대신) */
+	"nwse-resize",
+	"ns-resize",
+	"nesw-resize",
+	"ew-resize",
+	"nwse-resize",
+	"ns-resize",
+	"nesw-resize",
+	"ew-resize"
 };
 
 /* XCursor fallbacks */
@@ -73,14 +74,14 @@ static const char * const cursors_x11[] = {
 	NULL,
 	"left_ptr",
 	"grabbing",
-	"top_left_corner",
-	"top_side",
-	"top_right_corner",
-	"right_side",
-	"bottom_right_corner",
-	"bottom_side",
-	"bottom_left_corner",
-	"left_side"
+	"bd_double_arrow",
+	"sb_v_double_arrow",
+	"fd_double_arrow",
+	"sb_h_double_arrow",
+	"bd_double_arrow",
+	"sb_v_double_arrow",
+	"fd_double_arrow",
+	"sb_h_double_arrow"
 };
 
 static_assert(
