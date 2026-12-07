@@ -22,4 +22,6 @@ void sekai_shell_outputs_changed(void);
 /* 세 손가락 이상 쓸기를 셸이 받는가 (3판 이상으로 붙은 셸이 있다) · 끝난 쓸기의 방향을 셸에 */
 bool sekai_shell_wants_gestures(void);
 bool sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction);
+/* 7판: 접근성 알림 (고정 키 상태·Shift 다섯 번·오른쪽 Shift 8초) */
+void sekai_shell_a11y(const char *name, const char *arg);
 #endif

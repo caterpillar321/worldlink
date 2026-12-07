@@ -92,7 +92,12 @@ struct rcxml {
 	bool auto_enable_outputs;
 	bool reuse_output_mode;
 	char *sekai_color_filter;  /* SekaiOS: <core><sekaiColorFilter> — 접근성 색 필터 이름 (없거나 none 이면 끔) */
-	bool sekai_animations;   /* SekaiOS: <core><sekaiAnimations> — 설정 › 애니메이션 효과 (다시 읽으면 바로) */
+	bool sekai_animations;
+	/* SekaiOS 접근성 키 — <keyboard><sekaiStickyKeys>·<sekaiBounceKeys>(ms)·<sekaiSlowKeys>(ms)·<sekaiA11yShortcuts> */
+	bool sekai_sticky_keys;
+	int sekai_bounce_ms;
+	int sekai_slow_ms;
+	bool sekai_a11y_shortcuts;   /* SekaiOS: <core><sekaiAnimations> — 설정 › 애니메이션 효과 (다시 읽으면 바로) */
 	uint32_t allowed_interfaces;
 	bool xwayland_persistence;
 	bool primary_selection;

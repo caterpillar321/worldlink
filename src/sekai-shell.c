@@ -37,8 +37,8 @@
 #include <xcb/xcb_icccm.h>
 #endif
 
-#define SEKAI_SHELL_VERSION 6   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
-                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size */
+#define SEKAI_SHELL_VERSION 7   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
+                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size · 7: a11y */
 
 struct shell_client {
 	struct wl_resource *resource;
@@ -713,6 +713,17 @@ sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction)
 		}
 	}
 	return sent;
+}
+
+void
+sekai_shell_a11y(const char *name, const char *arg)
+{
+	struct shell_client *sc;
+	wl_list_for_each(sc, &clients, link) {
+		if (wl_resource_get_version(sc->resource) >= SEKAI_SHELL_V1_A11Y_SINCE_VERSION) {
+			sekai_shell_v1_send_a11y(sc->resource, name, arg);
+		}
+	}
 }
 
 bool

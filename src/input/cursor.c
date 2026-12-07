@@ -29,6 +29,7 @@
 #include "input/tablet.h"
 #include "input/touch.h"
 #include "labwc.h"
+#include "sekai-a11y.h"
 #include "sekai-shell.h"
 #include "layers.h"
 #include "menu/menu.h"
@@ -1339,6 +1340,7 @@ handle_button(struct wl_listener *listener, void *data)
 			wlr_seat_pointer_notify_button(seat->wlr_seat, event->time_msec,
 				event->button, event->state);
 		}
+		sekai_a11y_pointer_button();   /* SekaiOS: 고정 키 — 걸린 수식 키는 클릭 한 번에 풀린다 */
 		break;
 	case WL_POINTER_BUTTON_STATE_RELEASED:
 		notify = cursor_process_button_release(seat, event->button,

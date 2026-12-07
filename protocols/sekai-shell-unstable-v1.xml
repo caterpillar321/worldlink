@@ -38,7 +38,7 @@
     pixels. Desktops (workspaces) are numbered from 1.
   </description>
 
-  <interface name="sekai_shell_v1" version="6">
+  <interface name="sekai_shell_v1" version="7">
     <description summary="shell integration manager">
       On bind, a window event is sent for every mapped window, followed by
       the window's initial state and a done event on each window.
@@ -125,6 +125,16 @@
       <arg name="direction" type="string" summary="up, down, left or right"/>
     </event>
 
+    <event name="a11y" since="7">
+      <description summary="an accessibility notice for the shell">
+        name "sekaisticky", arg "latched,locked": the sticky-keys modifier masks changed (shift 1, ctrl 4,
+        alt 8, logo 64). name "sekaia11y", arg "sticky" (shift pressed five times) or "filter" (right shift
+        held for eight seconds): the shell asks whether to turn the feature on.
+      </description>
+      <arg name="name" type="string"/>
+      <arg name="arg" type="string"/>
+    </event>
+
     <request name="query_layers" since="4">
       <description summary="list the mapped layer-shell surfaces">
         The compositor answers with one layer event per mapped layer surface, then layers_done.
@@ -193,7 +203,7 @@
     </request>
   </interface>
 
-  <interface name="sekai_window_v1" version="6">
+  <interface name="sekai_window_v1" version="7">
     <description summary="a window, as seen by the shell">
       State events are atomically applied by the done event.
     </description>

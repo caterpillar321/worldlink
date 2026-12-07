@@ -1333,6 +1333,14 @@ entry(xmlNode *node, char *nodename, char *content)
 		/* This is deprecated. Show an error message in post_processing() */
 		set_double(content, &mouse_scroll_factor);
 
+	} else if (!strcasecmp(nodename, "sekaiStickyKeys.keyboard")) {
+		set_bool(content, &rc.sekai_sticky_keys);
+	} else if (!strcasecmp(nodename, "sekaiBounceKeys.keyboard")) {
+		rc.sekai_bounce_ms = atoi(content);
+	} else if (!strcasecmp(nodename, "sekaiSlowKeys.keyboard")) {
+		rc.sekai_slow_ms = atoi(content);
+	} else if (!strcasecmp(nodename, "sekaiA11yShortcuts.keyboard")) {
+		set_bool(content, &rc.sekai_a11y_shortcuts);
 	} else if (!strcasecmp(nodename, "repeatRate.keyboard")) {
 		rc.repeat_rate = atoi(content);
 	} else if (!strcasecmp(nodename, "repeatDelay.keyboard")) {
@@ -1658,6 +1666,10 @@ rcxml_init(void)
 
 	rc.gap = 0;
 	rc.sekai_animations = true;
+	rc.sekai_sticky_keys = false;
+	rc.sekai_bounce_ms = 0;
+	rc.sekai_slow_ms = 0;
+	rc.sekai_a11y_shortcuts = true;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;
 	rc.allow_tearing = LAB_TEARING_DISABLED;
 	rc.target_render_depth = LAB_RENDER_BIT_DEPTH_DEFAULT;

@@ -29,6 +29,7 @@ labwc_sources = files(
   'tearing.c',
   'theme.c',
   'view.c',
+  'sekai-a11y.c',
   'sekai-anim.c',
   'sekai-shell.c',
   'view-impl-common.c',

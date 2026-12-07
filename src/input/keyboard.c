@@ -16,6 +16,7 @@
 #include "input/ime.h"
 #include "input/key-state.h"
 #include "labwc.h"
+#include "sekai-a11y.h"
 #include "menu/menu.h"
 #include "session-lock.h"
 #include "view.h"
@@ -636,21 +637,11 @@ keyboard_cancel_all_keybind_repeats(struct seat *seat)
 	}
 }
 
-static void
-handle_key(struct wl_listener *listener, void *data)
+void
+keyboard_sekai_process_key(struct keyboard *keyboard, struct wlr_keyboard_key_event *event)
 {
-	/* This event is raised when a key is pressed or released. */
-	struct keyboard *keyboard = wl_container_of(listener, keyboard, key);
 	struct seat *seat = keyboard->base.seat;
-	struct wlr_keyboard_key_event *event = data;
 	struct wlr_seat *wlr_seat = seat->wlr_seat;
-
-	key_state_indicator_update(seat);
-
-	idle_manager_notify_activity(seat->wlr_seat);
-
-	/* any new press/release cancels current keybind repeat */
-	keyboard_cancel_keybind_repeat(keyboard);
 
 	enum lab_key_handled handled =
 		handle_compositor_keybindings(keyboard, event);
@@ -674,6 +665,30 @@ handle_key(struct wl_listener *listener, void *data)
 		wlr_seat_keyboard_notify_key(wlr_seat, event->time_msec,
 			event->keycode, event->state);
 	}
+}
+
+static void
+handle_key(struct wl_listener *listener, void *data)
+{
+	/* This event is raised when a key is pressed or released. */
+	struct keyboard *keyboard = wl_container_of(listener, keyboard, key);
+	struct seat *seat = keyboard->base.seat;
+	struct wlr_keyboard_key_event *event = data;
+
+	key_state_indicator_update(seat);
+
+	idle_manager_notify_activity(seat->wlr_seat);
+
+	/* any new press/release cancels current keybind repeat */
+	keyboard_cancel_keybind_repeat(keyboard);
+
+	/* SekaiOS: 고정·필터 키, 내레이터(Orca)가 가로챈 키 (src/sekai-a11y.c) */
+	bool clear_latch = false;
+	if (sekai_a11y_key(keyboard, event, &clear_latch)) {
+		return;
+	}
+	keyboard_sekai_process_key(keyboard, event);
+	sekai_a11y_key_done(clear_latch);
 }
 
 void

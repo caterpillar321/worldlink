@@ -71,6 +71,7 @@
 #include "magnifier.h"
 #include "menu/menu.h"
 #include "output.h"
+#include "sekai-a11y.h"
 #include "output-virtual.h"
 #include "regions.h"
 #include "resize-indicator.h"
@@ -163,6 +164,7 @@ reload_config_and_theme(void)
 	background_effect_reconfigure();
 	layers_sekai_reconfigure();   /* SekaiOS */
 	outputs_sekai_color_filter_reconfigure();   /* SekaiOS 색 필터 */
+	sekai_a11y_reconfigure();   /* SekaiOS 고정·필터 키 */
 	regions_reconfigure();
 	resize_indicator_reconfigure();
 	kde_server_decoration_update_default();
@@ -948,11 +950,13 @@ server_start(void)
 	} else {
 		wlr_log(WLR_DEBUG, "WAYLAND_DISPLAY=%s", socket);
 	}
+	sekai_a11y_init(socket);   /* SekaiOS: 내레이터 키보드 감시 소켓 */
 }
 
 void
 server_finish(void)
 {
+	sekai_a11y_finish();   /* SekaiOS */
 #if HAVE_XWAYLAND
 	xwayland_server_finish();
 #endif
