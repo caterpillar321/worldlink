@@ -3,6 +3,7 @@
 #ifndef LABWC_SEKAI_SHELL_H
 #define LABWC_SEKAI_SHELL_H
 #include <stdbool.h>
+#include <stdint.h>
 struct view;
 void sekai_shell_init(void);
 bool sekai_shell_active(void);
@@ -16,4 +17,7 @@ void sekai_shell_drag_end(struct view *view, int x, int y, bool cancelled);
 bool sekai_shell_window_menu(struct view *view, int x, int y);
 /* 출력·배치·쓸 수 있는 영역이 바뀌었을 때 — 셸이 스냅·배치에 쓴다 */
 void sekai_shell_outputs_changed(void);
+/* 세 손가락 이상 쓸기를 셸이 받는가 (3판 이상으로 붙은 셸이 있다) · 끝난 쓸기의 방향을 셸에 */
+bool sekai_shell_wants_gestures(void);
+bool sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction);
 #endif

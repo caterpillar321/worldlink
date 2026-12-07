@@ -6,8 +6,14 @@
  * 샌드박스 앱에는 server_global_filter 의 허용 목록에 없어 자동으로 숨겨진다.
  */
 #include <wlr/types/wlr_output_layout.h>
+#include <scenefx/types/wlr_scene.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_compositor.h>
 #include "sekai-shell.h"
 #include "output.h"
+#include "common/macros.h"
+#include "node.h"
+#include "layers.h"
 #include "foreign-toplevel/foreign.h"
 #include "sekai-anim.h"
 #include <assert.h>
@@ -24,7 +30,7 @@
 #include "workspaces.h"
 #include "sekai-shell-unstable-v1-protocol.h"
 
-#define SEKAI_SHELL_VERSION 1
+#define SEKAI_SHELL_VERSION 4   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers */
 
 struct shell_client {
 	struct wl_resource *resource;
@@ -128,6 +134,10 @@ send_all(struct window_res *r, bool first)
 		sekai_window_v1_send_id(r->resource, (uint32_t)v->creation_id);
 		const char *ident = foreign_toplevel_ext_identifier(v->foreign_toplevel);
 		sekai_window_v1_send_toplevel_identifier(r->resource, ident ? ident : "");
+		if (wl_resource_get_version(r->resource) >= SEKAI_WINDOW_V1_PID_SINCE_VERSION) {
+			pid_t pid = v->impl->get_pid ? v->impl->get_pid(v) : -1;
+			sekai_window_v1_send_pid(r->resource, pid > 0 ? (int32_t)pid : 0);
+		}
 	}
 	sekai_window_v1_send_title(r->resource, v->title ? v->title : "");
 	sekai_window_v1_send_app_id(r->resource, v->app_id ? v->app_id : "");
@@ -493,9 +503,43 @@ m_set_magnifier(struct wl_client *c, struct wl_resource *resource, uint32_t enab
 	}
 }
 
+/* 4판: 떠 있는 레이어(셸 화면)마다 이름·pid·출력·층·자리·크기 — 시험 하네스·접근성 도구가 화면에서 찾게 */
+static void
+m_query_layers(struct wl_client *c, struct wl_resource *resource)
+{
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (!output_is_usable(output)) {
+			continue;
+		}
+		for (size_t i = 0; i < ARRAY_SIZE(output->layer_tree); i++) {
+			struct wlr_scene_node *node;
+			wl_list_for_each(node, &output->layer_tree[i]->children, link) {
+				if (!node->enabled || !node->data) {
+					continue;
+				}
+				struct lab_layer_surface *layer = node_layer_surface_from_node(node);
+				struct wlr_layer_surface_v1 *ls = layer->scene_layer_surface->layer_surface;
+				if (!ls->surface->mapped) {
+					continue;
+				}
+				pid_t pid = -1;
+				wl_client_get_credentials(wl_resource_get_client(ls->resource), &pid, NULL, NULL);
+				int lx = 0, ly = 0;
+				wlr_scene_node_coords(&layer->scene_layer_surface->tree->node, &lx, &ly);
+				sekai_shell_v1_send_layer(resource, ls->namespace ? ls->namespace : "",
+					pid > 0 ? pid : 0, output->wlr_output->name, (uint32_t)i, lx, ly,
+					ls->surface->current.width, ls->surface->current.height);
+			}
+		}
+	}
+	sekai_shell_v1_send_layers_done(resource);
+}
+
 static const struct sekai_shell_v1_interface shell_impl = {
 	.destroy = m_destroy,
 	.set_magnifier = m_set_magnifier,
+	.query_layers = m_query_layers,
 };
 
 static void
@@ -573,4 +617,30 @@ sekai_shell_init(void)
 	if (!global) {
 		wlr_log(WLR_ERROR, "sekai: failed to create sekai_shell_v1");
 	}
+}
+
+bool
+sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction)
+{
+	bool sent = false;
+	struct shell_client *sc;
+	wl_list_for_each(sc, &clients, link) {
+		if (wl_resource_get_version(sc->resource) >= SEKAI_SHELL_V1_GESTURE_SINCE_VERSION) {
+			sekai_shell_v1_send_gesture(sc->resource, kind, fingers, direction);
+			sent = true;
+		}
+	}
+	return sent;
+}
+
+bool
+sekai_shell_wants_gestures(void)
+{
+	struct shell_client *sc;
+	wl_list_for_each(sc, &clients, link) {
+		if (wl_resource_get_version(sc->resource) >= SEKAI_SHELL_V1_GESTURE_SINCE_VERSION) {
+			return true;
+		}
+	}
+	return false;
 }

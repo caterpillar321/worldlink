@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "input/gestures.h"
+#include <math.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include "common/macros.h"
 #include "labwc.h"
 #include "idle.h"
+#include "sekai-shell.h"
+
+/*
+ * SekaiOS: 세 손가락 이상 쓸기는 셸 몫 (윈도우 정밀 터치패드처럼) — 셸이 붙어 있으면 앱에 넘기지 않고
+ * 움직인 양을 모았다가, 끝날 때 방향을 우리 규약으로 알린다 (WorldLink 의 sekaigesture 와 같은 일)
+ */
+#define SEKAI_SWIPE_MIN 40.0     /* 이만큼(터치패드 단위 ≈ 픽셀)은 움직여야 쓸기 */
+static struct {
+	bool active;
+	uint32_t fingers;
+	double dx, dy;
+} sekai_swipe;
 
 static void
 handle_pinch_begin(struct wl_listener *listener, void *data)
@@ -55,6 +68,12 @@ handle_swipe_begin(struct wl_listener *listener, void *data)
 	idle_manager_notify_activity(seat->wlr_seat);
 	cursor_set_visible(seat, /* visible */ true);
 
+	if (event->fingers >= 3 && sekai_shell_wants_gestures()) {
+		sekai_swipe.active = true;
+		sekai_swipe.fingers = event->fingers;
+		sekai_swipe.dx = sekai_swipe.dy = 0;
+		return;
+	}
 	wlr_pointer_gestures_v1_send_swipe_begin(seat->pointer_gestures,
 		seat->wlr_seat, event->time_msec, event->fingers);
 }
@@ -68,6 +87,11 @@ handle_swipe_update(struct wl_listener *listener, void *data)
 	idle_manager_notify_activity(seat->wlr_seat);
 	cursor_set_visible(seat, /* visible */ true);
 
+	if (sekai_swipe.active) {
+		sekai_swipe.dx += event->dx;
+		sekai_swipe.dy += event->dy;
+		return;
+	}
 	wlr_pointer_gestures_v1_send_swipe_update(seat->pointer_gestures,
 		seat->wlr_seat, event->time_msec, event->dx, event->dy);
 }
@@ -81,6 +105,16 @@ handle_swipe_end(struct wl_listener *listener, void *data)
 	idle_manager_notify_activity(seat->wlr_seat);
 	cursor_set_visible(seat, /* visible */ true);
 
+	if (sekai_swipe.active) {
+		sekai_swipe.active = false;
+		double ax = fabs(sekai_swipe.dx), ay = fabs(sekai_swipe.dy);
+		if (!event->cancelled && (ax >= SEKAI_SWIPE_MIN || ay >= SEKAI_SWIPE_MIN)) {
+			const char *dir = ax > ay ? (sekai_swipe.dx > 0 ? "right" : "left")
+				: (sekai_swipe.dy > 0 ? "down" : "up");
+			sekai_shell_gesture("swipe", sekai_swipe.fingers, dir);
+		}
+		return;
+	}
 	wlr_pointer_gestures_v1_send_swipe_end(seat->pointer_gestures,
 		seat->wlr_seat, event->time_msec, event->cancelled);
 }
