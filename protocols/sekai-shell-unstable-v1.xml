@@ -92,6 +92,28 @@
       <arg name="y" type="int"/>
     </event>
 
+    <event name="output">
+      <description summary="an output and the area windows may use on it">
+        Sent for every usable output, followed by outputs_done. The client replaces its list of outputs
+        with the ones sent since the previous outputs_done. Sent on bind and whenever outputs, the layout
+        or a usable area (panels and other exclusive zones) change. All values are layout coordinates.
+        Shells use the usable area to snap and place windows without covering their own panels.
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. DP-1"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="usable_x" type="int"/>
+      <arg name="usable_y" type="int"/>
+      <arg name="usable_width" type="int"/>
+      <arg name="usable_height" type="int"/>
+    </event>
+
+    <event name="outputs_done">
+      <description summary="the list of outputs is complete"/>
+    </event>
+
     <request name="set_magnifier">
       <description summary="screen magnifier (accessibility)">
         enabled 0 turns the magnifier off. scale is the zoom factor
@@ -170,6 +192,15 @@
       <description summary="the window is gone">
         The object is inert after this; the client should destroy it.
       </description>
+    </event>
+
+    <event name="toplevel_identifier">
+      <description summary="identifier of the matching ext-foreign-toplevel-list handle">
+        The identifier of this window's ext_foreign_toplevel_handle_v1, so the client can capture it with
+        ext-image-copy-capture (window previews, task view). Sent once, before the first done. Empty if the
+        window has no such handle (for example windows hidden from the taskbar).
+      </description>
+      <arg name="identifier" type="string"/>
     </event>
 
     <request name="activate">

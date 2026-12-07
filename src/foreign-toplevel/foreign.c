@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include "foreign-toplevel/foreign.h"
 #include <assert.h>
 #include "common/mem.h"
@@ -41,4 +42,13 @@ foreign_toplevel_destroy(struct foreign_toplevel *toplevel)
 	wlr_foreign_toplevel_finish(&toplevel->wlr_toplevel);
 	ext_foreign_toplevel_finish(&toplevel->ext_toplevel);
 	free(toplevel);
+}
+
+const char *
+foreign_toplevel_ext_identifier(struct foreign_toplevel *toplevel)
+{
+	if (!toplevel || !toplevel->ext_toplevel.handle) {
+		return NULL;
+	}
+	return toplevel->ext_toplevel.handle->identifier;
 }

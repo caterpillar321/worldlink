@@ -14,4 +14,6 @@ void sekai_shell_drag_motion(int x, int y);
 void sekai_shell_drag_end(struct view *view, int x, int y, bool cancelled);
 /* 셸에 창 메뉴를 보냈으면 true (셸이 없으면 false — 합성기 메뉴로) */
 bool sekai_shell_window_menu(struct view *view, int x, int y);
+/* 출력·배치·쓸 수 있는 영역이 바뀌었을 때 — 셸이 스냅·배치에 쓴다 */
+void sekai_shell_outputs_changed(void);
 #endif

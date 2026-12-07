@@ -5,7 +5,10 @@
  * 정확한 배치, 끌기 알림(셸의 스냅 막대용), 제목줄 메뉴 요청, 돋보기 배율.
  * 샌드박스 앱에는 server_global_filter 의 허용 목록에 없어 자동으로 숨겨진다.
  */
+#include <wlr/types/wlr_output_layout.h>
 #include "sekai-shell.h"
+#include "output.h"
+#include "foreign-toplevel/foreign.h"
 #include "sekai-anim.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -123,6 +126,8 @@ send_all(struct window_res *r, bool first)
 	struct view *v = r->entry->view;
 	if (first) {
 		sekai_window_v1_send_id(r->resource, (uint32_t)v->creation_id);
+		const char *ident = foreign_toplevel_ext_identifier(v->foreign_toplevel);
+		sekai_window_v1_send_toplevel_identifier(r->resource, ident ? ident : "");
 	}
 	sekai_window_v1_send_title(r->resource, v->title ? v->title : "");
 	sekai_window_v1_send_app_id(r->resource, v->app_id ? v->app_id : "");
@@ -513,6 +518,33 @@ shell_res_destroy(struct wl_resource *resource)
 	free(sc);
 }
 
+/* 출력마다 이름·상자·쓸 수 있는 상자(작업 표시줄 등 뺀 것), 그리고 outputs_done */
+static void
+send_outputs(struct shell_client *sc)
+{
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (!output_is_usable(output)) {
+			continue;
+		}
+		struct wlr_box box;
+		wlr_output_layout_get_box(server.output_layout, output->wlr_output, &box);
+		struct wlr_box u = output_usable_area_in_layout_coords(output);
+		sekai_shell_v1_send_output(sc->resource, output->wlr_output->name, box.x, box.y,
+			box.width, box.height, u.x, u.y, u.width, u.height);
+	}
+	sekai_shell_v1_send_outputs_done(sc->resource);
+}
+
+void
+sekai_shell_outputs_changed(void)
+{
+	struct shell_client *sc;
+	wl_list_for_each(sc, &clients, link) {
+		send_outputs(sc);
+	}
+}
+
 static void
 bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
@@ -530,6 +562,7 @@ bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 	wl_list_for_each(e, &entries, link) {
 		window_res_create(sc, e);
 	}
+	send_outputs(sc);
 }
 
 void

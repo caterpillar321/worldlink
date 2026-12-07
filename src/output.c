@@ -32,6 +32,7 @@
 #include "config/rcxml.h"
 #include "labwc.h"
 #include "sekai-anim.h"
+#include "sekai-shell.h"
 #include "layers.h"
 #include "node.h"
 #include "output-state.h"
@@ -1265,6 +1266,7 @@ output_update_usable_area(struct output *output)
 		xwayland_update_workarea();
 #endif
 		desktop_arrange_all_views();
+		sekai_shell_outputs_changed();   /* SekaiOS */
 	}
 }
 
@@ -1287,6 +1289,7 @@ output_update_all_usable_areas(bool layout_changed)
 		xwayland_update_workarea();
 #endif
 		desktop_arrange_all_views();
+		sekai_shell_outputs_changed();   /* SekaiOS */
 	}
 }
 
