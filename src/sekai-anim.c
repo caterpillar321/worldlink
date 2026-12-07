@@ -107,6 +107,7 @@ struct anim_node {
 	struct wl_listener destroy;
 	int ox, oy, ow, oh;            /* 원래 위치(부모 기준)·크기 */
 	float oalpha;
+	float ocolor[3];               /* 사각형·그림자의 원래 색 (알파가 곱해진 값 — wlroots 가 그렇게 섞는다) */
 	int ax, ay, aw, ah;            /* 마지막으로 우리가 넣은 값 — 다른 쪽이 바꿨는지 알려고 */
 	float aalpha;
 	bool sized, has_alpha;
@@ -253,22 +254,27 @@ node_alpha(struct wlr_scene_node *node, float *a)
 	}
 }
 
+/*
+ * 사각형·그림자 색은 알파가 곱해진 값으로 섞인다 (wlroots·SceneFX) — 알파만 줄이고 RGB 를 두면 사라지기는커녕
+ * 밝은 윤곽으로 남았다 (창을 닫을 때 테두리 잔상, 열 때 첫 프레임 테두리 — 메인 PC 녹화로 확인). 원래 색에 비율을 곱한다
+ */
 static void
-set_alpha(struct wlr_scene_node *node, float a)
+set_alpha(struct anim_node *an, struct wlr_scene_node *node, float a)
 {
+	float k = an->oalpha > 0.0001f ? a / an->oalpha : 0.0f;
 	switch (node->type) {
 	case WLR_SCENE_NODE_BUFFER:
 		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node), a);
 		break;
 	case WLR_SCENE_NODE_RECT: {
 		struct wlr_scene_rect *r = wlr_scene_rect_from_node(node);
-		float c[4] = { r->color[0], r->color[1], r->color[2], a };
+		float c[4] = { an->ocolor[0] * k, an->ocolor[1] * k, an->ocolor[2] * k, a };
 		wlr_scene_rect_set_color(r, c);
 		break;
 	}
 	case WLR_SCENE_NODE_SHADOW: {
 		struct wlr_scene_shadow *s = wlr_scene_shadow_from_node(node);
-		float c[4] = { s->color[0], s->color[1], s->color[2], a };
+		float c[4] = { an->ocolor[0] * k, an->ocolor[1] * k, an->ocolor[2] * k, a };
 		wlr_scene_shadow_set_color(s, c);
 		break;
 	}
@@ -301,6 +307,22 @@ find_node(struct anim *anim, struct wlr_scene_node *node)
 	return NULL;
 }
 
+static void
+remember_color(struct anim_node *an, struct wlr_scene_node *node)
+{
+	const float *c = NULL;
+	if (node->type == WLR_SCENE_NODE_RECT) {
+		c = wlr_scene_rect_from_node(node)->color;
+	} else if (node->type == WLR_SCENE_NODE_SHADOW) {
+		c = wlr_scene_shadow_from_node(node)->color;
+	}
+	if (c) {
+		an->ocolor[0] = c[0];
+		an->ocolor[1] = c[1];
+		an->ocolor[2] = c[2];
+	}
+}
+
 static struct anim_node *
 track(struct anim *anim, struct wlr_scene_node *node)
 {
@@ -313,6 +335,7 @@ track(struct anim *anim, struct wlr_scene_node *node)
 	an->ah = an->oh;
 	an->has_alpha = node_alpha(node, &an->oalpha);
 	an->aalpha = an->oalpha;
+	remember_color(an, node);
 	an->destroy.notify = handle_node_destroy;
 	wl_signal_add(&node->events.destroy, &an->destroy);
 	wl_list_insert(&anim->nodes, &an->link);
@@ -366,6 +389,7 @@ apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, const struct xf *x
 			float cur;
 			if (an->has_alpha && node_alpha(child, &cur) && fabsf(cur - an->aalpha) > 0.002f) {
 				an->oalpha = cur;
+				remember_color(an, child);
 			}
 		}
 		double abs_x = parent_ox + an->ox, abs_y = parent_oy + an->oy;
@@ -380,7 +404,7 @@ apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, const struct xf *x
 		}
 		if (an->has_alpha) {
 			an->aalpha = an->oalpha * x->a;
-			set_alpha(child, an->aalpha);
+			set_alpha(an, child, an->aalpha);
 		}
 		if (child->type == WLR_SCENE_NODE_TREE) {
 			apply_subtree(anim, wlr_scene_tree_from_node(child), x, abs_x, abs_y, nx, ny);
@@ -406,7 +430,7 @@ restore_all(struct anim *anim)
 		}
 		float cur;
 		if (an->has_alpha && node_alpha(an->node, &cur) && fabsf(cur - an->aalpha) < 0.002f) {
-			set_alpha(an->node, an->oalpha);
+			set_alpha(an, an->node, an->oalpha);
 		}
 		wl_list_remove(&an->destroy.link);
 		wl_list_remove(&an->link);

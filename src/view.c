@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "view.h"
 #include <assert.h>
+#include <math.h>
 #include <strings.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard_group.h>
@@ -23,6 +24,7 @@
 #include "input/keyboard.h"
 #include "labwc.h"
 #include "menu/menu.h"
+#include "common/macros.h"
 #include "output.h"
 #include "placement.h"
 #include "regions.h"
@@ -549,12 +551,56 @@ view_move(struct view *view, int x, int y)
 	});
 }
 
+/*
+ * SekaiOS: 분수 배율(예: 1.066)에서 1 논리 픽셀 테두리는 창 자리에 따라 장치 1·2 픽셀로 반올림돼, 창을 끌면
+ * 테두리가 두꺼워졌다 얇아졌다(깜박임·두 겹) 했다. 장면에 놓을 때만 0~2 논리 픽셀 비켜, 앞뒤 테두리가 둘 다
+ * round(두께 × 배율) 장치 픽셀이 되는 자리로 — 창의 좌표(view->current, 앱·셸이 아는 값)는 그대로
+ * (wlroots 는 출력 기준 좌표 × 배율을 반올림해 그린다)
+ */
+static int
+sekai_snap_axis(double s, int a, int b, int bw)
+{
+	if (bw <= 0 || s <= 0 || s == floor(s)) {
+		return 0;
+	}
+	long want = MAX(1, lround(bw * s));
+	static const int order[] = { 0, 1, -1, 2, -2 };
+	for (size_t k = 0; k < ARRAY_SIZE(order); k++) {
+		int d = order[k];
+		if (lround((a + d + bw) * s) - lround((a + d) * s) == want
+				&& lround((b + d + bw) * s) - lround((b + d) * s) == want) {
+			return d;
+		}
+	}
+	return 0;
+}
+
+static void
+sekai_snap_offset(struct view *view, int *dx, int *dy)
+{
+	*dx = *dy = 0;
+	if (!view->ssd || !view->output || !output_is_usable(view->output)
+			|| !view_is_floating(view)) {
+		return;
+	}
+	struct wlr_output *wo = view->output->wlr_output;
+	struct wlr_box ob;
+	wlr_output_layout_get_box(server.output_layout, wo, &ob);
+	struct border m = ssd_get_margin(view->ssd);
+	int bw = rc.theme->border_width;
+	int lx = view->current.x - ob.x, ly = view->current.y - ob.y;
+	*dx = sekai_snap_axis(wo->scale, lx - bw, lx + view->current.width, bw);
+	*dy = sekai_snap_axis(wo->scale, ly - m.top, ly + view->current.height, bw);
+}
+
 void
 view_moved(struct view *view)
 {
 	assert(view);
+	int sdx, sdy;
+	sekai_snap_offset(view, &sdx, &sdy);
 	wlr_scene_node_set_position(&view->scene_tree->node,
-		view->current.x, view->current.y);
+		view->current.x + sdx, view->current.y + sdy);
 	/*
 	 * Only floating views change output when moved. Non-floating
 	 * views (maximized/tiled/fullscreen) are tied to a particular
