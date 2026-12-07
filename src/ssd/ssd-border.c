@@ -20,8 +20,10 @@
  * 아래 테두리가 깜박였다 (메인 PC 녹화로 확인). 곧은 부분은 보통 사각형, 귀퉁이만 이 그림
  */
 static struct wlr_scene_buffer *
-sekai_corner_create(struct wlr_scene_tree *parent, int r, int bw, const float color[4], bool right)
+sekai_corner_create(struct wlr_scene_tree *parent, int r, int bw, const float color[4], bool right,
+		struct lab_data_buffer **hold)
 {
+	*hold = NULL;
 	if (r <= bw || r <= 0) {
 		return NULL;
 	}
@@ -46,7 +48,9 @@ sekai_corner_create(struct wlr_scene_tree *parent, int r, int bw, const float co
 	cairo_destroy(cr);
 	cairo_surface_flush(buf->surface);
 	struct wlr_scene_buffer *sb = lab_wlr_scene_buffer_create(parent, &buf->base);
-	wlr_buffer_drop(&buf->base);
+	/* 붙잡아 둔다 — 놓으면 SceneFX 가 텍스처만 남기고 버퍼를 끊어 닫기 애니메이션 복사본에서 빠진다 (theme.c sekai_hold) */
+	wlr_buffer_lock(&buf->base);
+	*hold = buf;
 	if (sb) {
 		wlr_scene_buffer_set_dest_size(sb, r, r);
 		wlr_scene_node_set_enabled(&sb->node, false);
@@ -98,8 +102,10 @@ ssd_border_create(struct ssd *ssd)
 			theme->border_width + corner_width,
 			-(ssd->titlebar.height + theme->border_width));
 
-		subtree->corner_bl = sekai_corner_create(parent, rc.corner_radius, theme->border_width, color, false);
-		subtree->corner_br = sekai_corner_create(parent, rc.corner_radius, theme->border_width, color, true);
+		subtree->corner_bl = sekai_corner_create(parent, rc.corner_radius, theme->border_width, color, false,
+			&subtree->corner_buf[0]);
+		subtree->corner_br = sekai_corner_create(parent, rc.corner_radius, theme->border_width, color, true,
+			&subtree->corner_buf[1]);
 	}
 
 	if (view->maximized == VIEW_AXIS_BOTH) {
@@ -248,5 +254,15 @@ ssd_border_destroy(struct ssd *ssd)
 	assert(ssd->border.tree);
 
 	wlr_scene_node_destroy(&ssd->border.tree->node);
+	enum ssd_active_state active;
+	FOR_EACH_ACTIVE_STATE(active) {
+		for (int i = 0; i < 2; i++) {
+			struct lab_data_buffer *b = ssd->border.subtrees[active].corner_buf[i];
+			if (b) {
+				wlr_buffer_unlock(&b->base);
+				wlr_buffer_drop(&b->base);
+			}
+		}
+	}
 	ssd->border = (struct ssd_border_scene){0};
 }

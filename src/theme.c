@@ -72,6 +72,28 @@ zdrop(struct lab_data_buffer **buffer)
 	}
 }
 
+/*
+ * SekaiOS: 여러 창이 함께 쓰는 테마 그림(제목줄 바탕·위 모서리·그림자)은 테마가 붙잡는다. SceneFX 는 그림을 GPU 에
+ * 올리면 버퍼를 놓아, 아무도 안 붙잡으면 장면 조각의 버퍼가 끊겨(NULL) 창을 닫는 애니메이션의 복사본에서 이 조각들이
+ * 빠졌다 — 제목줄 바탕·모서리·그림자가 첫 프레임부터 사라졌다 (사용자 지적·진단 기록, 2026-12-06)
+ */
+static void
+sekai_hold(struct lab_data_buffer *buffer)
+{
+	if (buffer) {
+		wlr_buffer_lock(&buffer->base);
+	}
+}
+
+static void
+zdrop_held(struct lab_data_buffer **buffer)
+{
+	if (*buffer) {
+		wlr_buffer_unlock(&(*buffer)->base);
+	}
+	zdrop(buffer);
+}
+
 /* Draw rounded-rectangular hover overlay on the button buffer */
 static void
 draw_hover_overlay_on_button(cairo_t *cairo, int w, int h)
@@ -1862,6 +1884,17 @@ theme_init(struct theme *theme, const char *theme_name)
 	create_corners(theme);
 	load_buttons(theme);
 	create_shadows(theme);
+	{
+		enum ssd_active_state active;
+		FOR_EACH_ACTIVE_STATE(active) {
+			sekai_hold(theme->window[active].titlebar_fill);
+			sekai_hold(theme->window[active].corner_top_left_normal);
+			sekai_hold(theme->window[active].corner_top_right_normal);
+			sekai_hold(theme->window[active].shadow_corner_top);
+			sekai_hold(theme->window[active].shadow_corner_bottom);
+			sekai_hold(theme->window[active].shadow_edge);
+		}
+	}
 }
 
 static void destroy_img(struct lab_img **img)
@@ -1887,11 +1920,11 @@ theme_finish(struct theme *theme)
 	enum ssd_active_state active;
 	FOR_EACH_ACTIVE_STATE(active) {
 		zfree_pattern(theme->window[active].titlebar_pattern);
-		zdrop(&theme->window[active].titlebar_fill);
-		zdrop(&theme->window[active].corner_top_left_normal);
-		zdrop(&theme->window[active].corner_top_right_normal);
-		zdrop(&theme->window[active].shadow_corner_top);
-		zdrop(&theme->window[active].shadow_corner_bottom);
-		zdrop(&theme->window[active].shadow_edge);
+		zdrop_held(&theme->window[active].titlebar_fill);
+		zdrop_held(&theme->window[active].corner_top_left_normal);
+		zdrop_held(&theme->window[active].corner_top_right_normal);
+		zdrop_held(&theme->window[active].shadow_corner_top);
+		zdrop_held(&theme->window[active].shadow_corner_bottom);
+		zdrop_held(&theme->window[active].shadow_edge);
 	}
 }
