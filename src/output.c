@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "output.h"
 #include <assert.h>
+#include <math.h>
 #include <string.h>
 #include <drm_fourcc.h>
 #include <glib.h>
@@ -866,7 +867,14 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 			 */
 			(void)output_test_auto(o, os,
 				/* is_client_request */ true);
-			wlr_output_state_set_scale(os, head->state.scale);
+			/*
+			 * SekaiOS: 배율을 1/120 단위로 맞춘다. 화면 설정 규약(wlr-output-management)은 배율을 wl_fixed(1/256 단위)로
+			 * 실어 1.6 이 409/256 = 1.5977 로, 1.0667 이 1.0664 로 깎인다. 그런데 앱에 알리는 분수 배율(wp-fractional-scale)은
+			 * 1/120 단위라 앱은 1.6 크기로 그리고 합성기는 1.5977 로 보여 매 프레임 0.15% 다시 표본을 떠 글자가 뭉개지고 흔들렸다
+			 * (P5405 160%, 메인 PC 오멘 107%)
+			 */
+			float sekai_scale = roundf(head->state.scale * 120.0f) / 120.0f;
+			wlr_output_state_set_scale(os, sekai_scale > 0.0f ? sekai_scale : head->state.scale);
 			wlr_output_state_set_transform(os, head->state.transform);
 			output_enable_adaptive_sync(output,
 				head->state.adaptive_sync_enabled);
