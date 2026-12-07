@@ -269,6 +269,16 @@ ssd_sekai_round_content(struct view *view)
 		return;
 	}
 	/*
+	 * 테두리 고리는 늘 내용 위 — labwc 는 SSD(고리 포함)를 앱 내용 나무보다 먼저 만들어, 처음 뜬 뒤 내용이 고리
+	 * 위에 올라가 오른쪽·아래 1px 이 가려졌다 (분수 배율). 커밋마다 맨 위인지 본다 (이미 맨 위면 아무것도 안 함)
+	 */
+	if (view->ssd && view->ssd->border.ring_tree) {
+		struct wlr_scene_node *rn = &view->ssd->border.ring_tree->node;
+		if (rn->parent && rn->link.next != &rn->parent->children) {
+			wlr_scene_node_raise_to_top(rn);
+		}
+	}
+	/*
 	 * 내용은 테두리 안쪽 — 바깥 반지름에서 테두리 두께를 뺀다. 앱이 제목줄을 그리는 창(CSD — 탐색기·터미널 등)은
 	 * 테두리가 없으니 네 모서리를 반지름 그대로 (WorldLink 는 모든 창을 decoration:rounding 으로 깎았다 — 우리 GTK
 	 * 테마가 창 모서리를 거의 직각으로 그리는 이유). 최대화·전체 화면·타일·말아 올림은 각지게
