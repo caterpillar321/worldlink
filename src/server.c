@@ -113,6 +113,9 @@ sekai_handle_inhibitor_destroy(struct wl_listener *listener, void *data)
 	free(si);
 }
 
+/* 끝낼 때 떼어 낸다 — 안 떼면 wl_display_destroy 때 wlroots 단언에 걸려 labwc 가 로그아웃 순간 죽었다 */
+static struct wl_listener sekai_new_inhibitor;
+
 static void
 sekai_handle_new_inhibitor(struct wl_listener *listener, void *data)
 {
@@ -832,9 +835,8 @@ server_init(void)
 	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *ksi =
 		wlr_keyboard_shortcuts_inhibit_v1_create(server.wl_display);
 	if (ksi) {
-		static struct wl_listener new_inhibitor;
-		new_inhibitor.notify = sekai_handle_new_inhibitor;
-		wl_signal_add(&ksi->events.new_inhibitor, &new_inhibitor);
+		sekai_new_inhibitor.notify = sekai_handle_new_inhibitor;
+		wl_signal_add(&ksi->events.new_inhibitor, &sekai_new_inhibitor);
 	}
 	wlr_single_pixel_buffer_manager_v1_create(server.wl_display);
 	wlr_fractional_scale_manager_v1_create(server.wl_display,
@@ -979,6 +981,10 @@ server_finish(void)
 	}
 
 	wl_list_remove(&server.toplevel_capture.on.new_request.link);
+	if (sekai_new_inhibitor.notify) {
+		wl_list_remove(&sekai_new_inhibitor.link);
+		sekai_new_inhibitor.notify = NULL;
+	}
 
 	wlr_backend_destroy(server.backend);
 	wlr_allocator_destroy(server.allocator);
