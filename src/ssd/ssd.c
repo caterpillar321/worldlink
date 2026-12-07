@@ -217,6 +217,7 @@ ssd_sekai_bottom_radius(const struct ssd *ssd)
 
 struct sekai_round_ctx {
 	int width, height, radius;
+	bool top;                  /* 위 두 모서리도 (앱이 제목줄을 그리는 창 — WorldLink 처럼 합성기가 네 모서리를 깎는다) */
 	int origin_x, origin_y;    /* content_tree 자기 위치 — 열고 닫는 애니메이션이 옮긴다, 빼고 잰다 */
 };
 
@@ -250,6 +251,14 @@ sekai_round_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 			radii.bottom_right = ctx->radius;
 		}
 	}
+	if (ctx->radius > 0 && ctx->top && sekai_near(sy, 0)) {
+		if (sekai_near(sx, 0)) {
+			radii.top_left = ctx->radius;
+		}
+		if (sekai_near(sx + bw, ctx->width)) {
+			radii.top_right = ctx->radius;
+		}
+	}
 	wlr_scene_buffer_set_corner_radii(buffer, radii);   /* 같은 값이면 SceneFX 가 건너뛴다 */
 }
 
@@ -259,9 +268,21 @@ ssd_sekai_round_content(struct view *view)
 	if (!view || !view->content_tree) {
 		return;
 	}
-	/* 내용은 테두리 안쪽 — 바깥 반지름에서 테두리 두께를 뺀다. SSD 가 없는 창(CSD)은 0 으로 되돌리기만 */
-	int radius = view->ssd ? ssd_sekai_bottom_radius(view->ssd) - rc.theme->border_width : 0;
+	/*
+	 * 내용은 테두리 안쪽 — 바깥 반지름에서 테두리 두께를 뺀다. 앱이 제목줄을 그리는 창(CSD — 탐색기·터미널 등)은
+	 * 테두리가 없으니 네 모서리를 반지름 그대로 (WorldLink 는 모든 창을 decoration:rounding 으로 깎았다 — 우리 GTK
+	 * 테마가 창 모서리를 거의 직각으로 그리는 이유). 최대화·전체 화면·타일·말아 올림은 각지게
+	 */
+	int radius = 0;
+	bool csd = !view->ssd && view->ssd_mode == LAB_SSD_MODE_NONE;
+	if (view->ssd) {
+		radius = ssd_sekai_bottom_radius(view->ssd) - rc.theme->border_width;
+	} else if (csd && view->maximized != VIEW_AXIS_BOTH && !view->fullscreen && !view->shaded
+			&& !view->tiled && !view->tiled_region) {
+		radius = rc.corner_radius;
+	}
 	struct sekai_round_ctx ctx = {
+		.top = csd,
 		.width = view->current.width,
 		.height = view->current.height,
 		.radius = MAX(radius, 0),
