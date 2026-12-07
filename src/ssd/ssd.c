@@ -10,6 +10,8 @@
 #include <assert.h>
 #include <strings.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_compositor.h>
 #include <scenefx/types/wlr_scene.h>
 #include "common/mem.h"
 #include "common/scene-helpers.h"
@@ -217,6 +219,10 @@ ssd_sekai_bottom_radius(const struct ssd *ssd)
 
 struct sekai_round_ctx {
 	int width, height, radius;
+	/* 앱이 제목줄을 그리는 xdg 창: 본 표면 버퍼를 앱이 알려 준 창 영역(geometry)으로 잘라 네 모서리를 깎는다
+	 * (scenefx 0004 sekai_clip) — 크롬·GTK4 처럼 버퍼 둘레에 그림자 여백이 있어도 */
+	struct wlr_surface *clip_surface;
+	struct wlr_box clip;
 	bool top;                  /* 위 두 모서리도 (앱이 제목줄을 그리는 창 — WorldLink 처럼 합성기가 네 모서리를 깎는다) */
 	int origin_x, origin_y;    /* content_tree 자기 위치 — 열고 닫는 애니메이션이 옮긴다, 빼고 잰다 */
 };
@@ -233,6 +239,19 @@ sekai_round_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 	struct sekai_round_ctx *ctx = data;
 	sx -= ctx->origin_x;
 	sy -= ctx->origin_y;
+	if (ctx->clip_surface) {
+		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
+		if (ss && ss->surface == ctx->clip_surface) {
+			int r = ctx->radius;
+			wlr_scene_buffer_set_sekai_clip(buffer, r > 0 ? &ctx->clip : NULL);
+			wlr_scene_buffer_set_corner_radii(buffer, (struct fx_corner_radii){
+				.top_left = r, .top_right = r, .bottom_left = r, .bottom_right = r });
+			return;
+		}
+		wlr_scene_buffer_set_sekai_clip(buffer, NULL);
+		wlr_scene_buffer_set_corner_radii(buffer, (struct fx_corner_radii){0});
+		return;
+	}
 	int bw = buffer->dst_width, bh = buffer->dst_height;
 	if ((bw <= 0 || bh <= 0) && buffer->buffer) {
 		bw = buffer->buffer->width;
@@ -291,7 +310,18 @@ ssd_sekai_round_content(struct view *view)
 			&& !view->tiled && !view->tiled_region) {
 		radius = rc.corner_radius;
 	}
+	struct wlr_surface *clip_surface = NULL;
+	struct wlr_box clip = {0};
+	if (csd && view->type == LAB_XDG_SHELL_VIEW && view->surface) {
+		struct wlr_xdg_surface *xs = wlr_xdg_surface_try_from_wlr_surface(view->surface);
+		if (xs && !wlr_box_empty(&xs->geometry)) {
+			clip_surface = view->surface;
+			clip = xs->geometry;            /* 표면 기준 — 본 표면 버퍼의 노드 기준과 같다 */
+		}
+	}
 	struct sekai_round_ctx ctx = {
+		.clip_surface = clip_surface,
+		.clip = clip,
 		.top = csd,
 		.width = view->current.width,
 		.height = view->current.height,
