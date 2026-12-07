@@ -27,10 +27,15 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/backend/interface.h>
+#include <wlr/interfaces/wlr_output.h>
+#include <drm_fourcc.h>
+#include <limits.h>
 #include <scenefx/types/wlr_scene.h>
 #include <scenefx/types/fx/clipped_region.h>
 #include <wlr/util/log.h>
 #include "common/border.h"
+#include "common/macros.h"
 #include "common/mem.h"
 #include "config/rcxml.h"
 #include "labwc.h"
@@ -931,6 +936,126 @@ snapshot_into(struct wlr_scene_tree *src, struct wlr_scene_tree *force, struct w
 	return copy;
 }
 
+/*
+ * 한 장으로 — 닫히는 창의 복사본을 화면 밖 버퍼 한 장에 그려 그 한 장만 흐리게 한다. 조각(제목줄 바탕·글자·단추·
+ * 내용·테두리·그림자)을 따로 흐리게 하면 겹친 곳이 덜 투명해져 부분마다 사라지는 정도가 달랐다 (사용자 지적,
+ * 2026-12-06). wlroots 의 장면 캡처(ext_image_capture_source_v1/scene.c)처럼, 백엔드에 안 붙은 가상 출력 하나를
+ * 잠깐 만들어 임시 장면을 그린다 — labwc 의 출력 목록·클라이언트에는 안 보인다
+ */
+struct flat_out {
+	struct wlr_backend backend;
+	struct wlr_output output;
+	struct wlr_buffer *got;
+};
+
+static bool
+flat_test(struct wlr_output *output, const struct wlr_output_state *state)
+{
+	return true;
+}
+
+static bool
+flat_commit(struct wlr_output *output, const struct wlr_output_state *state)
+{
+	struct flat_out *f = wl_container_of(output, f, output);
+	if ((state->committed & WLR_OUTPUT_STATE_BUFFER) && state->buffer && !f->got) {
+		f->got = wlr_buffer_lock(state->buffer);
+	}
+	return true;
+}
+
+static const struct wlr_output_impl flat_output_impl = {
+	.test = flat_test,
+	.commit = flat_commit,
+};
+static const struct wlr_backend_impl flat_backend_impl = {0};
+
+static void
+tree_extents(struct wlr_scene_tree *tree, int ox, int oy, int *x0, int *y0, int *x1, int *y1)
+{
+	struct wlr_scene_node *n;
+	wl_list_for_each(n, &tree->children, link) {
+		if (!n->enabled) {
+			continue;
+		}
+		int x = ox + n->x, y = oy + n->y;
+		if (n->type == WLR_SCENE_NODE_TREE) {
+			tree_extents(wlr_scene_tree_from_node(n), x, y, x0, y0, x1, y1);
+			continue;
+		}
+		int w, h;
+		bool sized;
+		node_size(n, &w, &h, &sized);
+		if (!sized) {
+			continue;
+		}
+		*x0 = MIN(*x0, x);
+		*y0 = MIN(*y0, y);
+		*x1 = MAX(*x1, x + w);
+		*y1 = MAX(*y1, y + h);
+	}
+}
+
+/* copy(장면 안의 복사본 트리)를 한 장으로 바꾼다 — 실패하면 그대로 둔다 (조각 복사본으로 애니메이션) */
+static void
+flatten_copy(struct wlr_scene_tree *copy, float scale)
+{
+	int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN;
+	tree_extents(copy, 0, 0, &x0, &y0, &x1, &y1);
+	int w = x1 - x0, h = y1 - y0;
+	if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || scale <= 0) {
+		return;
+	}
+	struct wlr_scene *ts = wlr_scene_create();
+	if (!ts) {
+		return;
+	}
+	copy_tree(&ts->tree, copy, NULL);
+
+	struct flat_out *f = znew(*f);
+	wlr_backend_init(&f->backend, &flat_backend_impl);
+	f->backend.buffer_caps = WLR_BUFFER_CAP_DMABUF | WLR_BUFFER_CAP_SHM;
+	wlr_output_init(&f->output, &f->backend, &flat_output_impl, server.wl_event_loop, NULL);
+	wlr_output_set_name(&f->output, "SEKAI-FLAT");
+	f->output.render_format = DRM_FORMAT_ARGB8888;      /* 알파 — SceneFX 0002 가 빈 곳을 투명으로 지운다 */
+	bool ok = wlr_output_init_render(&f->output, server.allocator, server.renderer);
+	struct wlr_scene_output *so = ok ? wlr_scene_output_create(ts, &f->output) : NULL;
+	if (so) {
+		wlr_scene_output_set_position(so, x0, y0);
+		struct wlr_output_state st;
+		wlr_output_state_init(&st);
+		wlr_output_state_set_enabled(&st, true);
+		wlr_output_state_set_scale(&st, scale);
+		wlr_output_state_set_custom_mode(&st, (int)lround(w * scale), (int)lround(h * scale), 0);
+		ok = wlr_scene_output_build_state(so, &st, NULL) && wlr_output_commit_state(&f->output, &st);
+		wlr_output_state_finish(&st);
+		wlr_scene_output_destroy(so);
+	}
+	struct wlr_buffer *buf = f->got;
+	wlr_output_finish(&f->output);
+	wlr_backend_finish(&f->backend);
+	free(f);
+	wlr_scene_node_destroy(&ts->tree.node);
+	if (!ok || !buf) {
+		if (buf) {
+			wlr_buffer_unlock(buf);
+		}
+		wlr_log(WLR_INFO, "sekai: 닫히는 창을 한 장으로 그리지 못했다 — 조각 복사본으로");
+		return;
+	}
+	/* 복사본의 조각을 지우고 한 장으로 */
+	struct wlr_scene_node *n, *tmp;
+	wl_list_for_each_safe(n, tmp, &copy->children, link) {
+		wlr_scene_node_destroy(n);
+	}
+	struct wlr_scene_buffer *sb = wlr_scene_buffer_create(copy, buf);
+	wlr_buffer_unlock(buf);
+	if (sb) {
+		wlr_scene_node_set_position(&sb->node, x0, y0);
+		wlr_scene_buffer_set_dest_size(sb, w, h);
+	}
+}
+
 static struct wlr_scene_tree *
 snapshot(struct wlr_scene_tree *src, struct wlr_scene_tree *force, bool at_root)
 {
@@ -971,6 +1096,7 @@ close_view_now(struct view *view)
 	if (!copy) {
 		return;
 	}
+	flatten_copy(copy, view->output && view->output->wlr_output ? view->output->wlr_output->scale : 1.0f);
 	/*
 	 * 윈도우 11 처럼 짧게 — 줄이기 200ms 와 흐려지기 180ms 가 같이 끝난다. (예전엔 흐려지기가 500ms 라 다 줄어든
 	 * 뒤에도 반투명한 창이 0.2초 남아 잔상처럼 보였다 — 사용자 지적, 2026-12-06)
