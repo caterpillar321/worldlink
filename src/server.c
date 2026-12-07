@@ -162,6 +162,7 @@ reload_config_and_theme(void)
 	seat_reconfigure();
 	background_effect_reconfigure();
 	layers_sekai_reconfigure();   /* SekaiOS */
+	outputs_sekai_color_filter_reconfigure();   /* SekaiOS 색 필터 */
 	regions_reconfigure();
 	resize_indicator_reconfigure();
 	kde_server_decoration_update_default();

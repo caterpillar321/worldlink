@@ -88,4 +88,8 @@ void output_set_has_fullscreen_view(struct output *output,
 /* SekaiOS: 입력이 오면 꺼 둔 화면을 켠다 (idle_manager_notify_activity 에서) */
 void sekai_output_wake(void);
 
+/* SekaiOS: 접근성 색 필터 — rc.sekai_color_filter 를 이 출력(또는 모든 출력)에 건다 */
+void output_sekai_color_filter_apply(struct output *output);
+void outputs_sekai_color_filter_reconfigure(void);
+
 #endif // LABWC_OUTPUT_H

@@ -1243,6 +1243,8 @@ entry(xmlNode *node, char *nodename, char *content)
 		rc.gap = atoi(content);
 	} else if (!strcasecmp(nodename, "sekaianimations.core")) {
 		set_bool(content, &rc.sekai_animations);
+	} else if (!strcasecmp(nodename, "sekaiColorFilter.core")) {
+		xstrdup_replace(rc.sekai_color_filter, content);
 	} else if (!strcasecmp(nodename, "adaptiveSync.core")) {
 		set_adaptive_sync_mode(content, &rc.adaptive_sync);
 	} else if (!strcasecmp(nodename, "allowTearing.core")) {
@@ -2208,6 +2210,7 @@ rcxml_finish(void)
 	zfree(rc.prompt_command);
 	zfree(rc.error_command);
 	zfree(rc.theme_name);
+	zfree(rc.sekai_color_filter);
 	zfree(rc.icon_theme_name);
 	zfree(rc.fallback_app_icon_name);
 	zfree(rc.workspace_config.prefix);

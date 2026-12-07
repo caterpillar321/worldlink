@@ -91,6 +91,7 @@ struct rcxml {
 	enum render_bit_depth target_render_depth;
 	bool auto_enable_outputs;
 	bool reuse_output_mode;
+	char *sekai_color_filter;  /* SekaiOS: <core><sekaiColorFilter> — 접근성 색 필터 이름 (없거나 none 이면 끔) */
 	bool sekai_animations;   /* SekaiOS: <core><sekaiAnimations> — 설정 › 애니메이션 효과 (다시 읽으면 바로) */
 	uint32_t allowed_interfaces;
 	bool xwayland_persistence;

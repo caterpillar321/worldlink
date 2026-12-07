@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "output.h"
 #include <assert.h>
+#include <string.h>
 #include <drm_fourcc.h>
 #include <glib.h>
 #include <strings.h>
@@ -427,6 +428,7 @@ add_output_to_layout(struct output *output)
 		wlr_scene_output_layout_add_output(server.scene_layout,
 			layout_output, output->scene_output);
 	}
+	output_sekai_color_filter_apply(output);   /* SekaiOS */
 
 	wlr_ext_workspace_group_handle_v1_output_enter(
 		server.workspaces.ext_group, output->wlr_output);
@@ -1429,4 +1431,56 @@ output_enable_hdr(struct output *output, struct wlr_output_state *os,
 		.transfer_function = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ,
 	};
 	wlr_output_state_set_image_description(os, &image_desc);
+}
+
+/*
+ * SekaiOS: 접근성 색 필터 (설정 › 접근성 › 색 필터, Win+Ctrl+C) — WorldLink 의 screen_shader 6종과 같은 결과.
+ *   색각 보정 셰이더(LMS 시뮬레이션 + 오차 옮기기)는 모두 선형이라 3×3 행렬 하나로 접힌다 (오차 1e-15).
+ *   반전은 행렬 앞에 1−c. 회색조 반전 = 회색조 행렬 · (1−c) (밝기 가중치 합이 1)
+ */
+struct sekai_cf {
+	const char *name;
+	bool invert;
+	float m[9];
+};
+
+#define SEKAI_LUM 0.2126f, 0.7152f, 0.0722f
+static const struct sekai_cf sekai_cfs[] = {
+	{ "grayscale", false, { SEKAI_LUM, SEKAI_LUM, SEKAI_LUM } },
+	{ "inverted", true, { 1, 0, 0, 0, 1, 0, 0, 0, 1 } },
+	{ "grayscale-inverted", true, { SEKAI_LUM, SEKAI_LUM, SEKAI_LUM } },
+	{ "protanopia", false, { 1.000000f, 0.000000f, 0.000000f, 0.508949f, 0.491054f, 0.000001f,
+		0.617327f, -0.617323f, 1.000001f } },
+	{ "deuteranopia", false, { 1.000000f, 0.000000f, 0.000000f, 0.202325f, 0.797674f, 0.0f,
+		0.517411f, -0.517413f, 1.000000f } },
+	{ "tritanopia", false, { 1.000000f, 0.000000f, 0.000000f, -0.138536f, 1.138538f, 0.000000f,
+		3.365585f, -3.365629f, 0.999995f } },
+};
+
+void
+output_sekai_color_filter_apply(struct output *output)
+{
+	if (!output || !output->scene_output) {
+		return;
+	}
+	const struct sekai_cf *cf = NULL;
+	if (rc.sekai_color_filter) {
+		for (size_t i = 0; i < sizeof(sekai_cfs) / sizeof(sekai_cfs[0]); i++) {
+			if (!strcmp(rc.sekai_color_filter, sekai_cfs[i].name)) {
+				cf = &sekai_cfs[i];
+				break;
+			}
+		}
+	}
+	wlr_scene_output_sekai_set_color_filter(output->scene_output,
+		cf ? cf->m : NULL, cf && cf->invert);
+}
+
+void
+outputs_sekai_color_filter_reconfigure(void)
+{
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		output_sekai_color_filter_apply(output);
+	}
 }
