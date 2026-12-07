@@ -73,6 +73,7 @@ struct sekai_layer_rule {
 	struct wl_list link;
 	char *namespace;        /* fnmatch 패턴 */
 	bool blur;
+	int animation;          /* -1 = 정하지 않음, 아니면 enum sekai_layer_anim */
 };
 
 struct rcxml {

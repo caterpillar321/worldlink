@@ -365,6 +365,7 @@ static void
 fill_sekai_layer_rule(xmlNode *node)
 {
 	struct sekai_layer_rule *rule = znew(*rule);
+	rule->animation = -1;
 	wl_list_append(&rc.sekai_layer_rules, &rule->link);
 	xmlNode *child;
 	char *key, *content;
@@ -373,6 +374,11 @@ fill_sekai_layer_rule(xmlNode *node)
 			xstrdup_replace(rule->namespace, content);
 		} else if (!strcasecmp(key, "blur")) {
 			set_bool(content, &rule->blur);
+		} else if (!strcasecmp(key, "animation")) {
+			/* popin (기본) · fade · slide-top · none — Hyprland layerrule animation / noanim 과 같게 */
+			rule->animation = !strcasecmp(content, "none") ? 3
+				: !strcasecmp(content, "fade") ? 1
+				: !strcasecmp(content, "slide-top") ? 2 : 0;
 		}
 	}
 }

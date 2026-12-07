@@ -6,6 +6,7 @@
  * 샌드박스 앱에는 server_global_filter 의 허용 목록에 없어 자동으로 숨겨진다.
  */
 #include "sekai-shell.h"
+#include "sekai-anim.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -238,6 +239,7 @@ w_set_geometry(struct wl_client *c, struct wl_resource *resource, int32_t x, int
 	if (!v || w <= 0 || h <= 0) {
 		return;
 	}
+	sekai_anim_geometry_begin(v);   /* 셸의 스냅도 옛 상자에서 새 상자로 */
 	if (v->fullscreen) {
 		view_set_fullscreen(v, false);
 	}

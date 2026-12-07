@@ -570,6 +570,7 @@ view_moved(struct view *view)
 		resize_indicator_update(view);
 	}
 	sekai_shell_view_changed(view);   /* SekaiOS: 위치·크기 */
+	sekai_anim_view_moved(view);
 }
 
 void
@@ -1426,6 +1427,7 @@ view_maximize(struct view *view, enum view_axis axis)
 	if (view->maximized == axis) {
 		return;
 	}
+	sekai_anim_geometry_begin(view);   /* SekaiOS: 옛 상자에서 새 상자로 */
 
 	if (view->fullscreen) {
 		return;
@@ -2038,6 +2040,7 @@ view_snap_to_edge(struct view *view, enum lab_edge edge,
 	if (view->fullscreen) {
 		return;
 	}
+	sekai_anim_geometry_begin(view);   /* SekaiOS */
 
 	struct output *output = view->output;
 	if (!output_is_usable(output)) {
@@ -2113,6 +2116,7 @@ view_snap_to_region(struct view *view, struct region *region)
 	if (view->fullscreen) {
 		return;
 	}
+	sekai_anim_geometry_begin(view);   /* SekaiOS */
 
 	/* view_apply_region_geometry() needs a usable output */
 	if (!output_is_usable(view->output)) {

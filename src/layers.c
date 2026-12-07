@@ -7,6 +7,7 @@
  */
 
 #include "layers.h"
+#include "sekai-anim.h"
 #include <assert.h>
 #include <fnmatch.h>
 #include <string.h>
@@ -445,12 +446,29 @@ handle_node_destroy(struct wl_listener *listener, void *data)
 	free(layer);
 }
 
+/* SekaiOS: 셸 화면 애니메이션 종류 — rc.xml <layerRules> 의 animation (맞는 규칙 중 마지막). 기본 popin */
+static enum sekai_layer_anim
+sekai_layer_anim_kind(const char *ns)
+{
+	int kind = SEKAI_LAYER_ANIM_POPIN;
+	struct sekai_layer_rule *rule;
+	wl_list_for_each(rule, &rc.sekai_layer_rules, link) {
+		if (rule->animation >= 0 && rule->namespace && ns && !fnmatch(rule->namespace, ns, 0)) {
+			kind = rule->animation;
+		}
+	}
+	return (enum sekai_layer_anim)kind;
+}
+
 static void
 handle_unmap(struct wl_listener *listener, void *data)
 {
 	struct lab_layer_surface *layer = wl_container_of(listener, layer, unmap);
 	struct wlr_layer_surface_v1 *layer_surface =
 		layer->scene_layer_surface->layer_surface;
+	/* SekaiOS: 사라지는 순간을 복사해 줄이며 지운다 */
+	sekai_anim_layer_unmap(layer->scene_layer_surface->tree, layer_surface->surface->current.width,
+		layer_surface->surface->current.height, sekai_layer_anim_kind(layer_surface->namespace));
 
 	/*
 	 * If we send a configure event in unmap handler, the layer-shell
@@ -518,6 +536,10 @@ handle_map(struct wl_listener *listener, void *data)
 
 	struct seat *seat = &server.seat;
 	layer_try_set_focus(seat, layer->scene_layer_surface->layer_surface);
+	/* SekaiOS: 커지며 나타남 (Hyprland layersIn) */
+	sekai_anim_layer_map(layer->scene_layer_surface->tree, layer_surface->surface,
+		layer_surface->surface->current.width,
+		layer_surface->surface->current.height, sekai_layer_anim_kind(layer_surface->namespace));
 }
 
 static bool

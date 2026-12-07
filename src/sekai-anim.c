@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * SekaiOS: 창 애니메이션 (열기 · 닫기 · 최소화 · 복원) — WorldLink(Hyprland 포크)의 windows / windowsOut 과 비슷하게.
+ * SekaiOS: 창·셸 화면 애니메이션 — WorldLink(Hyprland 포크)의 animations 설정과 같은 곡선·시간·모양.
+ *   (메인 PC 에서 WorldLink 를 10ms 간격으로 찍어 맞춤, 2026-12-05)
  *
- * wlroots 의 변환 노드(MR 5482, 라즈베리파이 애니메이션 PR #3767 이 쓰는 것)는 아직 wlroots 0.20·SceneFX 0.5 에 없다.
- * 그래서 창 트리 안의 그림 조각(버퍼·사각형)마다 위치·크기에 비율을 곱하고 투명도를 바꿔 같은 효과를 낸다.
- * 앱이 그 사이에 내용을 바꾸면(크기 등) 바뀐 값을 새 원래 값으로 삼는다. 끝나면 모두 원래 값으로 되돌린다.
- * 닫기는 사라지는 순간의 그림을 복사해(sway 의 저장 버퍼와 같은 방법) 그 복사본을 줄이며 지운다.
+ *   창 열기    windows 4 (400ms) sekaiOut slide — 가장 가까운 화면 가장자리에서 미끄러져 들어옴 · fade 5 (500ms) smooth
+ *   창 닫기    windowsOut 3 (300ms) sekaiIn popin 85% (처음에 살짝 커졌다 줄어듦) · fade 500ms smooth
+ *   최대화·스냅·복원  windows 400ms sekaiOut — 옛 상자에서 새 상자로
+ *   최소화·복원  300ms sekaiIn → 85% · 400ms sekaiOut ← 85% (WorldLink 엔 없음 — 윈도우 11 처럼)
+ *   셸 화면    layersIn 3 (300ms) sekaiOut popin 94% · fadeLayers 300ms smooth / layersOut 2 (200ms) smooth popin 96%
+ *
+ * wlroots 0.20·SceneFX 0.5 에는 변환 노드(wlroots MR 5482)가 없어서, 애니메이션하는 트리 안의 그림 조각(버퍼·사각형·그림자·
+ * 흐림)마다 위치·크기에 비율을 곱하고 투명도를 바꾼다 — SceneFX 기반 합성기(Mango 등)와 같은 방법. 모든 조각을 트리의
+ * 같은 기준점에서 절대 좌표로 계산·반올림한 뒤 부모와의 차이를 넣어 조각 사이에 틈이 생기지 않게 한다. 앱이 그 사이에
+ * 바꾼 값(크기 등)은 새 원래 값으로 삼고, 끝나면 되돌린다. 닫기는 사라지는 순간의 트리를 복사해 그 복사본을 움직인다.
+ * 진행은 출력 프레임마다(sekai_anim_output_frame) — 모니터 주사율에 맞춰.
+ * 변환 노드가 wlroots·SceneFX 에 들어오면 라즈베리파이 애니메이션(labwc PR #3767) 방식으로 바꾼다.
  * 끄기: SEKAI_ANIM=0
  */
 #include "sekai-anim.h"
@@ -15,42 +24,108 @@
 #include <time.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
 #include <scenefx/types/wlr_scene.h>
 #include <wlr/util/log.h>
+#include "common/border.h"
 #include "common/mem.h"
 #include "labwc.h"
+#include "output.h"
+#include "ssd.h"
 #include "view.h"
 
-#define TICK_MS 7
+/* ── 곡선 (CSS·Hyprland 와 같은 cubic-bezier) ─────────── */
+
+struct bezier {
+	double x1, y1, x2, y2;
+};
+
+static const struct bezier SEKAI_OUT = { 0.05, 0.9, 0.1, 1.02 };
+static const struct bezier SEKAI_IN = { 0.36, 0.0, 0.66, -0.4 };
+static const struct bezier SMOOTH = { 0.25, 0.1, 0.25, 1.0 };
+
+static double
+bez_axis(double a1, double a2, double t)
+{
+	double u = 1.0 - t;
+	return 3 * u * u * t * a1 + 3 * u * t * t * a2 + t * t * t;
+}
+
+/* 진행률 x(0..1) → 곡선 값 y. x(t) 를 뉴턴법으로 풀고, 안 되면 이분법 */
+static double
+bez_eval(const struct bezier *b, double x)
+{
+	if (x <= 0.0) {
+		return 0.0;
+	}
+	if (x >= 1.0) {
+		return 1.0;
+	}
+	double t = x;
+	for (int i = 0; i < 8; i++) {
+		double cx = bez_axis(b->x1, b->x2, t) - x;
+		if (fabs(cx) < 1e-5) {
+			return bez_axis(b->y1, b->y2, t);
+		}
+		double u = 1.0 - t;
+		double d = 3 * u * u * b->x1 + 6 * u * t * (b->x2 - b->x1) + 3 * t * t * (1.0 - b->x2);
+		if (fabs(d) < 1e-6) {
+			break;
+		}
+		t -= cx / d;
+		if (t < 0.0 || t > 1.0) {
+			break;
+		}
+	}
+	double lo = 0.0, hi = 1.0;
+	t = x;
+	for (int i = 0; i < 40; i++) {
+		double cx = bez_axis(b->x1, b->x2, t);
+		if (fabs(cx - x) < 1e-6) {
+			break;
+		}
+		if (cx < x) {
+			lo = t;
+		} else {
+			hi = t;
+		}
+		t = (lo + hi) / 2;
+	}
+	return bez_axis(b->y1, b->y2, t);
+}
+
+/* ── 애니메이션 ───────────────────────────────────── */
 
 struct anim_node {
 	struct wl_list link;           /* anim.nodes */
 	struct wlr_scene_node *node;
 	struct wl_listener destroy;
-	int ox, oy;                    /* 원래 위치 (부모 기준) */
-	int ow, oh;                    /* 원래 크기 (버퍼·사각형) */
-	float oalpha;                  /* 원래 투명도 / 사각형 색의 알파 */
-	int ax, ay, aw, ah;            /* 마지막으로 우리가 넣은 값 — 누가 바꿨는지 알려고 */
+	int ox, oy, ow, oh;            /* 원래 위치(부모 기준)·크기 */
+	float oalpha;
+	int ax, ay, aw, ah;            /* 마지막으로 우리가 넣은 값 — 다른 쪽이 바꿨는지 알려고 */
 	float aalpha;
-	bool sized;
+	bool sized, has_alpha;
 };
 
 struct anim {
 	struct wl_list link;           /* anims */
-	struct view *view;             /* 닫기 복사본이면 NULL */
+	struct view *view;             /* 복사본(닫기)이나 레이어면 NULL */
 	struct wlr_scene_tree *tree;
 	bool own_tree;                 /* 복사본 — 끝나면 지운다 */
 	struct wl_list nodes;
-	int64_t start_ms;
-	int dur_ms;
-	double s0, s1, a0, a1;
-	int pivot_x, pivot_y;          /* tree 기준 가운데 */
+	int64_t start_ns;
+	int dur_ms, fade_ms;
+	const struct bezier *curve, *fade_curve;
+	/* 트리 좌표의 기준점(px, py)을 중심으로: 비율 (sx, sy), 이동 (tx, ty), 투명도 a */
+	double sx0, sy0, sx1, sy1, tx0, ty0, tx1, ty1, a0, a1;
+	double px, py;
 	void (*done)(struct view *view);
 	struct wl_listener tree_destroy;
 };
 
 static struct wl_list anims = { &anims, &anims };
-static struct wl_event_source *timer;
 static int enabled = -1;
 
 static bool
@@ -64,33 +139,33 @@ anim_enabled(void)
 }
 
 static int64_t
-now_ms(void)
+now_ns(void)
 {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+	return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
-/* 끝에서 살짝 넘치는 곡선 (WorldLink sekaiOut 0.05, 0.9, 0.1, 1.02 에 가깝게) */
-static double
-ease_out(double t)
+static void
+schedule_frames(void)
 {
-	double u = 1.0 - t;
-	return 1.0 - u * u * u;
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (output_is_usable(output)) {
+			wlr_output_schedule_frame(output->wlr_output);
+		}
+	}
 }
 
-static double
-ease_in(double t)
-{
-	return t * t * t;
-}
+/* ── 조각 ─────────────────────────────────────────── */
 
 static void
 node_size(struct wlr_scene_node *node, int *w, int *h, bool *sized)
 {
 	*w = *h = 0;
 	*sized = false;
-	if (node->type == WLR_SCENE_NODE_BUFFER) {
+	switch (node->type) {
+	case WLR_SCENE_NODE_BUFFER: {
 		struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(node);
 		if (b->dst_width > 0 && b->dst_height > 0) {
 			*w = b->dst_width;
@@ -103,44 +178,100 @@ node_size(struct wlr_scene_node *node, int *w, int *h, bool *sized)
 			}
 		}
 		*sized = *w > 0 && *h > 0;
-	} else if (node->type == WLR_SCENE_NODE_RECT) {
+		break;
+	}
+	case WLR_SCENE_NODE_RECT: {
 		struct wlr_scene_rect *r = wlr_scene_rect_from_node(node);
 		*w = r->width;
 		*h = r->height;
 		*sized = true;
+		break;
 	}
-}
-
-static float
-node_alpha(struct wlr_scene_node *node)
-{
-	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		return wlr_scene_buffer_from_node(node)->opacity;
-	} else if (node->type == WLR_SCENE_NODE_RECT) {
-		return wlr_scene_rect_from_node(node)->color[3];
+	case WLR_SCENE_NODE_SHADOW: {
+		struct wlr_scene_shadow *s = wlr_scene_shadow_from_node(node);
+		*w = s->width;
+		*h = s->height;
+		*sized = true;
+		break;
 	}
-	return 1.0f;
-}
-
-static void
-set_alpha(struct wlr_scene_node *node, float a)
-{
-	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node), a);
-	} else if (node->type == WLR_SCENE_NODE_RECT) {
-		struct wlr_scene_rect *r = wlr_scene_rect_from_node(node);
-		float c[4] = { r->color[0], r->color[1], r->color[2], a };
-		wlr_scene_rect_set_color(r, c);
+	case WLR_SCENE_NODE_BLUR: {
+		struct wlr_scene_blur *bl = wlr_scene_blur_from_node(node);
+		*w = bl->width;
+		*h = bl->height;
+		*sized = true;
+		break;
+	}
+	default:
+		break;
 	}
 }
 
 static void
 set_size(struct wlr_scene_node *node, int w, int h)
 {
-	if (node->type == WLR_SCENE_NODE_BUFFER) {
+	switch (node->type) {
+	case WLR_SCENE_NODE_BUFFER:
 		wlr_scene_buffer_set_dest_size(wlr_scene_buffer_from_node(node), w, h);
-	} else if (node->type == WLR_SCENE_NODE_RECT) {
+		break;
+	case WLR_SCENE_NODE_RECT:
 		wlr_scene_rect_set_size(wlr_scene_rect_from_node(node), w, h);
+		break;
+	case WLR_SCENE_NODE_SHADOW:
+		wlr_scene_shadow_set_size(wlr_scene_shadow_from_node(node), w, h);
+		break;
+	case WLR_SCENE_NODE_BLUR:
+		wlr_scene_blur_set_size(wlr_scene_blur_from_node(node), w, h);
+		break;
+	default:
+		break;
+	}
+}
+
+static bool
+node_alpha(struct wlr_scene_node *node, float *a)
+{
+	switch (node->type) {
+	case WLR_SCENE_NODE_BUFFER:
+		*a = wlr_scene_buffer_from_node(node)->opacity;
+		return true;
+	case WLR_SCENE_NODE_RECT:
+		*a = wlr_scene_rect_from_node(node)->color[3];
+		return true;
+	case WLR_SCENE_NODE_SHADOW:
+		*a = wlr_scene_shadow_from_node(node)->color[3];
+		return true;
+	case WLR_SCENE_NODE_BLUR:
+		*a = wlr_scene_blur_from_node(node)->alpha;
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void
+set_alpha(struct wlr_scene_node *node, float a)
+{
+	switch (node->type) {
+	case WLR_SCENE_NODE_BUFFER:
+		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node), a);
+		break;
+	case WLR_SCENE_NODE_RECT: {
+		struct wlr_scene_rect *r = wlr_scene_rect_from_node(node);
+		float c[4] = { r->color[0], r->color[1], r->color[2], a };
+		wlr_scene_rect_set_color(r, c);
+		break;
+	}
+	case WLR_SCENE_NODE_SHADOW: {
+		struct wlr_scene_shadow *s = wlr_scene_shadow_from_node(node);
+		float c[4] = { s->color[0], s->color[1], s->color[2], a };
+		wlr_scene_shadow_set_color(s, c);
+		break;
+	}
+	case WLR_SCENE_NODE_BLUR:
+		wlr_scene_blur_set_alpha(wlr_scene_blur_from_node(node), a);
+		break;
+	default:
+		break;
 	}
 }
 
@@ -175,16 +306,38 @@ track(struct anim *anim, struct wlr_scene_node *node)
 	node_size(node, &an->ow, &an->oh, &an->sized);
 	an->aw = an->ow;
 	an->ah = an->oh;
-	an->oalpha = an->aalpha = node_alpha(node);
+	an->has_alpha = node_alpha(node, &an->oalpha);
+	an->aalpha = an->oalpha;
 	an->destroy.notify = handle_node_destroy;
 	wl_signal_add(&node->events.destroy, &an->destroy);
 	wl_list_insert(&anim->nodes, &an->link);
 	return an;
 }
 
-/* 트리 아래 노드마다 (원래 값 × 비율) — 위치는 부모 기준이라 단계마다 비율을 곱하면 전체가 비율만큼 줄어든다 */
+/*
+ * 트리 아래 조각마다 원래 절대 위치(기준 = 트리)에 변환을 걸고, 반올림한 절대 좌표에서 부모의 반올림한 절대 좌표를
+ * 빼 부모 기준 위치로 넣는다 — 이웃한 조각(제목줄·내용·테두리)의 가장자리가 같은 값으로 반올림되어 틈이 안 생긴다.
+ */
+struct xf {
+	double sx, sy, tx, ty, px, py;
+	float a;
+};
+
+static inline long
+map_x(const struct xf *x, double v)
+{
+	return lround(x->px + (v - x->px) * x->sx + x->tx);
+}
+
+static inline long
+map_y(const struct xf *x, double v)
+{
+	return lround(x->py + (v - x->py) * x->sy + x->ty);
+}
+
 static void
-apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, double s, float a)
+apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, const struct xf *x,
+		double parent_ox, double parent_oy, long parent_nx, long parent_ny)
 {
 	struct wlr_scene_node *child;
 	wl_list_for_each(child, &tree->children, link) {
@@ -205,23 +358,27 @@ apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, double s, float a)
 				an->oh = h;
 				an->sized = true;
 			}
-			float cur = node_alpha(child);
-			if (fabsf(cur - an->aalpha) > 0.001f) {
+			float cur;
+			if (an->has_alpha && node_alpha(child, &cur) && fabsf(cur - an->aalpha) > 0.002f) {
 				an->oalpha = cur;
 			}
 		}
-		an->ax = (int)lround(an->ox * s);
-		an->ay = (int)lround(an->oy * s);
+		double abs_x = parent_ox + an->ox, abs_y = parent_oy + an->oy;
+		long nx = map_x(x, abs_x), ny = map_y(x, abs_y);
+		an->ax = (int)(nx - parent_nx);
+		an->ay = (int)(ny - parent_ny);
 		wlr_scene_node_set_position(child, an->ax, an->ay);
 		if (an->sized) {
-			an->aw = (int)fmax(1, lround(an->ow * s));
-			an->ah = (int)fmax(1, lround(an->oh * s));
+			an->aw = (int)fmax(1, map_x(x, abs_x + an->ow) - nx);
+			an->ah = (int)fmax(1, map_y(x, abs_y + an->oh) - ny);
 			set_size(child, an->aw, an->ah);
 		}
-		an->aalpha = an->oalpha * a;
-		set_alpha(child, an->aalpha);
+		if (an->has_alpha) {
+			an->aalpha = an->oalpha * x->a;
+			set_alpha(child, an->aalpha);
+		}
 		if (child->type == WLR_SCENE_NODE_TREE) {
-			apply_subtree(anim, wlr_scene_tree_from_node(child), s, a);
+			apply_subtree(anim, wlr_scene_tree_from_node(child), x, abs_x, abs_y, nx, ny);
 		}
 	}
 }
@@ -242,7 +399,8 @@ restore_all(struct anim *anim)
 				set_size(an->node, an->ow, an->oh);
 			}
 		}
-		if (fabsf(node_alpha(an->node) - an->aalpha) < 0.001f) {
+		float cur;
+		if (an->has_alpha && node_alpha(an->node, &cur) && fabsf(cur - an->aalpha) < 0.002f) {
 			set_alpha(an->node, an->oalpha);
 		}
 		wl_list_remove(&an->destroy.link);
@@ -253,57 +411,66 @@ restore_all(struct anim *anim)
 
 static void anim_free(struct anim *anim, bool run_done);
 
-static void
-step(struct anim *anim, double t)
+static bool
+running_for_tree(struct wlr_scene_tree *tree)
 {
-	/* 처음 뜨는 창은 map 순간에 크기를 아직 모를 수 있다 — 크기가 잡히는 첫 프레임에 가운데를 정한다 */
-	if (anim->view && (anim->pivot_x == 0 || anim->pivot_y == 0)) {
-		anim->pivot_x = anim->view->current.width / 2;
-		anim->pivot_y = anim->view->current.height / 2;
-	}
-	double k = (anim->s1 >= anim->s0) ? ease_out(t) : ease_in(t);
-	double s = anim->s0 + (anim->s1 - anim->s0) * k;
-	float a = (float)(anim->a0 + (anim->a1 - anim->a0) * (anim->a1 >= anim->a0 ? ease_out(t) : t));
-	apply_subtree(anim, anim->tree, s, a);
-	/* 가운데 고정: 자식들을 s 배 했으니 그만큼 옮긴다 (트리 노드 자신은 건드리지 않고 자식에 더한다) */
-	int dx = (int)lround(anim->pivot_x * (1.0 - s));
-	int dy = (int)lround(anim->pivot_y * (1.0 - s));
-	struct wlr_scene_node *child;
-	wl_list_for_each(child, &anim->tree->children, link) {
-		struct anim_node *an = find_node(anim, child);
-		if (an) {
-			an->ax += dx;
-			an->ay += dy;
-			wlr_scene_node_set_position(child, an->ax, an->ay);
+	struct anim *anim;
+	wl_list_for_each(anim, &anims, link) {
+		if (anim->tree == tree) {
+			return true;
 		}
 	}
+	return false;
 }
 
-static int
-handle_timer(void *data)
+static void
+step(struct anim *anim, int64_t now)
 {
-	int64_t now = now_ms();
+	/* 처음 뜨는 창은 map 순간에 크기를 아직 모를 수 있다 — 크기가 잡히는 첫 프레임에 가운데를 정한다 */
+	if (anim->view && anim->px == 0 && anim->py == 0 && anim->sx0 != 1.0) {
+		anim->px = anim->view->current.width / 2.0;
+		anim->py = anim->view->current.height / 2.0;
+	}
+	double el = (double)(now - anim->start_ns) / 1e6;
+	double k = bez_eval(anim->curve, fmin(1.0, fmax(0.0, el / anim->dur_ms)));
+	double ka = bez_eval(anim->fade_curve, fmin(1.0, fmax(0.0, el / anim->fade_ms)));
+	struct xf x = {
+		.sx = anim->sx0 + (anim->sx1 - anim->sx0) * k,
+		.sy = anim->sy0 + (anim->sy1 - anim->sy0) * k,
+		.tx = anim->tx0 + (anim->tx1 - anim->tx0) * k,
+		.ty = anim->ty0 + (anim->ty1 - anim->ty0) * k,
+		.px = anim->px, .py = anim->py,
+		.a = (float)fmin(1.0, fmax(0.0, anim->a0 + (anim->a1 - anim->a0) * ka)),
+	};
+	apply_subtree(anim, anim->tree, &x, 0, 0, 0, 0);
+}
+
+void
+sekai_anim_output_frame(void)
+{
+	if (wl_list_empty(&anims)) {
+		return;
+	}
+	int64_t now = now_ns();
 	struct anim *anim, *tmp;
 	wl_list_for_each_safe(anim, tmp, &anims, link) {
-		double t = (double)(now - anim->start_ms) / anim->dur_ms;
-		if (t >= 1.0) {
+		double el = (double)(now - anim->start_ns) / 1e6;
+		if (el >= anim->dur_ms && el >= anim->fade_ms) {
 			anim_free(anim, true);
 			continue;
 		}
-		step(anim, t < 0 ? 0 : t);
+		step(anim, now);
 	}
 	if (!wl_list_empty(&anims)) {
-		wl_event_source_timer_update(timer, TICK_MS);
+		schedule_frames();
 	}
-	return 0;
 }
 
 static void
 handle_tree_destroy(struct wl_listener *listener, void *data)
 {
 	struct anim *anim = wl_container_of(listener, anim, tree_destroy);
-	/* 트리가 먼저 사라졌다 (창이 닫힘) — 노드 기록은 각자 destroy 로 지워진다 */
-	anim->tree = NULL;
+	anim->tree = NULL;               /* 트리가 먼저 사라졌다 (창이 닫힘) — 조각 기록은 각자 destroy 로 지워진다 */
 	anim_free(anim, false);
 }
 
@@ -315,7 +482,6 @@ anim_free(struct anim *anim, bool run_done)
 	/* 최소화: 먼저 숨기고 나서 되돌린다 — 반대면 원래 크기가 한 프레임 번쩍인다 */
 	if (run_done && anim->done && anim->view) {
 		anim->done(anim->view);
-		run_done = false;
 	}
 	if (anim->tree) {
 		restore_all(anim);
@@ -329,48 +495,51 @@ anim_free(struct anim *anim, bool run_done)
 	if (anim->own_tree && anim->tree) {
 		wlr_scene_node_destroy(&anim->tree->node);
 	}
-	if (run_done && anim->done && anim->view) {
-		anim->done(anim->view);
-	}
 	free(anim);
 }
 
 static void
-cancel_for_view(struct view *view)
+cancel_for_tree(struct wlr_scene_tree *tree)
 {
 	struct anim *anim, *tmp;
 	wl_list_for_each_safe(anim, tmp, &anims, link) {
-		if (anim->view == view) {
+		if (anim->tree == tree) {
 			anim_free(anim, false);
 		}
 	}
 }
 
+struct anim_spec {
+	int dur_ms, fade_ms;
+	const struct bezier *curve, *fade_curve;
+	double sx0, sy0, sx1, sy1, tx0, ty0, tx1, ty1, a0, a1;
+};
+
 static struct anim *
-start(struct view *view, struct wlr_scene_tree *tree, bool own, int dur_ms,
-		double s0, double s1, double a0, double a1, void (*done)(struct view *))
+start(struct view *view, struct wlr_scene_tree *tree, bool own, const struct anim_spec *s,
+		double px, double py, void (*done)(struct view *))
 {
-	if (!timer) {
-		timer = wl_event_loop_add_timer(server.wl_event_loop, handle_timer, NULL);
-	}
 	struct anim *anim = znew(*anim);
 	anim->view = view;
 	anim->tree = tree;
 	anim->own_tree = own;
 	wl_list_init(&anim->nodes);
-	anim->start_ms = now_ms();
-	anim->dur_ms = dur_ms;
-	anim->s0 = s0; anim->s1 = s1; anim->a0 = a0; anim->a1 = a1;
+	anim->start_ns = now_ns();
+	anim->dur_ms = s->dur_ms;
+	anim->fade_ms = s->fade_ms;
+	anim->curve = s->curve;
+	anim->fade_curve = s->fade_curve;
+	anim->sx0 = s->sx0; anim->sy0 = s->sy0; anim->sx1 = s->sx1; anim->sy1 = s->sy1;
+	anim->tx0 = s->tx0; anim->ty0 = s->ty0; anim->tx1 = s->tx1; anim->ty1 = s->ty1;
+	anim->a0 = s->a0; anim->a1 = s->a1;
+	anim->px = px;
+	anim->py = py;
 	anim->done = done;
-	if (view) {
-		anim->pivot_x = view->current.width / 2;
-		anim->pivot_y = view->current.height / 2;
-	}
 	anim->tree_destroy.notify = handle_tree_destroy;
 	wl_signal_add(&tree->node.events.destroy, &anim->tree_destroy);
 	wl_list_insert(&anims, &anim->link);
-	step(anim, 0.0);                /* 첫 프레임부터 시작 모양으로 — 번쩍임 없이 */
-	wl_event_source_timer_update(timer, TICK_MS);
+	step(anim, anim->start_ns);     /* 첫 프레임부터 시작 모양으로 — 번쩍임 없이 */
+	schedule_frames();
 	return anim;
 }
 
@@ -380,14 +549,162 @@ animatable(struct view *view)
 	return anim_enabled() && view && view->scene_tree && !view->fullscreen;
 }
 
+/* ── 창 ───────────────────────────────────────────── */
+
+/* 창(장식 포함)이 가장 가까운 화면 가장자리 밖으로 완전히 나가는 이동 — Hyprland 의 windows slide 와 같게 */
+static void
+slide_from_nearest_edge(struct view *view, double *tx, double *ty)
+{
+	*tx = *ty = 0;
+	if (!view->output || !view->output->wlr_output) {
+		return;
+	}
+	struct wlr_box out;
+	wlr_output_layout_get_box(server.output_layout, view->output->wlr_output, &out);
+	struct border m = { 0 };
+	if (view->ssd) {
+		m = ssd_get_margin(view->ssd);
+	}
+	int x = view->pending.x - m.left, y = view->pending.y - m.top;
+	int w = view->pending.width + m.left + m.right, h = view->pending.height + m.top + m.bottom;
+	if (w <= 0 || h <= 0 || wlr_box_empty(&out)) {
+		return;
+	}
+	int d_top = (y + h / 2) - out.y, d_bottom = out.y + out.height - (y + h / 2);
+	int d_left = (x + w / 2) - out.x, d_right = out.x + out.width - (x + w / 2);
+	int dmin = d_top;
+	*ty = -(y + h - out.y);
+	if (d_bottom < dmin) {
+		dmin = d_bottom;
+		*tx = 0;
+		*ty = out.y + out.height - y;
+	}
+	if (d_left < dmin) {
+		dmin = d_left;
+		*ty = 0;
+		*tx = -(x + w - out.x);
+	}
+	if (d_right < dmin) {
+		*ty = 0;
+		*tx = out.x + out.width - x;
+	}
+}
+
+/*
+ * 사라지기 직전 잡기: 앱이 스스로 창을 내릴 때는 빈 버퍼를 커밋하는데(foot·GTK 등), 그 상태가 반영되면 장면의 버퍼가
+ * 먼저 비어 버려 unmap 때 복사하면 내용이 없다. 그래서 앱이 커밋을 부른 순간(상태 반영 전, client_commit)에 빈 버퍼면
+ * 그때 복사한다. 앱이 그냥 끝나 표면이 없어지는 경우는 버퍼가 남아 있어 unmap 때 복사하면 된다.
+ */
+struct close_watch {
+	struct wl_list link;
+	struct wlr_surface *surface;
+	struct view *view;                 /* 창 — 아니면 레이어 */
+	struct wlr_scene_tree *tree;
+	enum sekai_layer_anim kind;
+	bool taken;                        /* 이미 복사해 애니메이션 중 */
+	struct wl_listener client_commit;
+	struct wl_listener surface_destroy;
+};
+static struct wl_list watches = { &watches, &watches };
+
+static void close_view_now(struct view *view);
+static void unmap_layer_now(struct wlr_scene_tree *tree, int width, int height, enum sekai_layer_anim kind);
+
+static void
+watch_free(struct close_watch *w)
+{
+	wl_list_remove(&w->link);
+	wl_list_remove(&w->client_commit.link);
+	wl_list_remove(&w->surface_destroy.link);
+	free(w);
+}
+
+static void
+handle_watch_client_commit(struct wl_listener *listener, void *data)
+{
+	struct close_watch *w = wl_container_of(listener, w, client_commit);
+	struct wlr_surface *s = w->surface;
+	if (w->taken || !(s->pending.committed & WLR_SURFACE_STATE_BUFFER) || s->pending.buffer) {
+		return;
+	}
+	w->taken = true;                   /* 빈 버퍼 = 곧 사라진다 — 그림이 아직 남아 있는 지금 복사 */
+	if (w->view) {
+		close_view_now(w->view);
+	} else {
+		unmap_layer_now(w->tree, s->current.width, s->current.height, w->kind);
+	}
+}
+
+static void
+handle_watch_surface_destroy(struct wl_listener *listener, void *data)
+{
+	struct close_watch *w = wl_container_of(listener, w, surface_destroy);
+	watch_free(w);
+}
+
+static struct close_watch *
+find_watch(struct view *view, struct wlr_scene_tree *tree)
+{
+	struct close_watch *w;
+	wl_list_for_each(w, &watches, link) {
+		if ((view && w->view == view) || (tree && w->tree == tree)) {
+			return w;
+		}
+	}
+	return NULL;
+}
+
+static void
+watch_surface(struct wlr_surface *surface, struct view *view, struct wlr_scene_tree *tree,
+		enum sekai_layer_anim kind)
+{
+	if (!surface) {
+		return;
+	}
+	struct close_watch *w = find_watch(view, tree);
+	if (w) {
+		watch_free(w);
+	}
+	w = znew(*w);
+	w->surface = surface;
+	w->view = view;
+	w->tree = tree;
+	w->kind = kind;
+	w->client_commit.notify = handle_watch_client_commit;
+	wl_signal_add(&surface->events.client_commit, &w->client_commit);
+	w->surface_destroy.notify = handle_watch_surface_destroy;
+	wl_signal_add(&surface->events.destroy, &w->surface_destroy);
+	wl_list_insert(&watches, &w->link);
+}
+
+/* unmap 때: 이미 커밋 순간에 복사했으면 true (감시는 여기서 끝) */
+static bool
+watch_taken_and_clear(struct view *view, struct wlr_scene_tree *tree)
+{
+	struct close_watch *w = find_watch(view, tree);
+	if (!w) {
+		return false;
+	}
+	bool taken = w->taken;
+	watch_free(w);
+	return taken;
+}
+
 void
 sekai_anim_open(struct view *view)
 {
+	if (anim_enabled() && view && view->surface && view->type == LAB_XDG_SHELL_VIEW) {
+		watch_surface(view->surface, view, NULL, SEKAI_LAYER_ANIM_NONE);
+	}
 	if (!animatable(view) || view->minimized) {
 		return;
 	}
-	cancel_for_view(view);
-	start(view, view->scene_tree, false, 220, 0.94, 1.0, 0.0, 1.0, NULL);
+	cancel_for_tree(view->scene_tree);
+	double tx, ty;
+	slide_from_nearest_edge(view, &tx, &ty);
+	struct anim_spec s = { 400, 500, &SEKAI_OUT, &SMOOTH,
+		1.0, 1.0, 1.0, 1.0, tx, ty, 0, 0, 0.0, 1.0 };
+	start(view, view->scene_tree, false, &s, 0, 0, NULL);
 }
 
 bool
@@ -396,8 +713,11 @@ sekai_anim_minimize(struct view *view, void (*done)(struct view *view))
 	if (!animatable(view) || !view->scene_tree->node.enabled) {
 		return false;
 	}
-	cancel_for_view(view);
-	start(view, view->scene_tree, false, 160, 1.0, 0.86, 1.0, 0.0, done);
+	cancel_for_tree(view->scene_tree);
+	static const struct anim_spec s = { 300, 300, &SEKAI_IN, &SMOOTH,
+		1.0, 1.0, 0.85, 0.85, 0, 0, 0, 0, 1.0, 0.0 };
+	start(view, view->scene_tree, false, &s, view->current.width / 2.0,
+		view->current.height / 2.0, done);
 	return true;
 }
 
@@ -407,73 +727,279 @@ sekai_anim_unminimize(struct view *view)
 	if (!animatable(view)) {
 		return;
 	}
-	cancel_for_view(view);
-	start(view, view->scene_tree, false, 200, 0.86, 1.0, 0.0, 1.0, NULL);
+	cancel_for_tree(view->scene_tree);
+	static const struct anim_spec s = { 400, 400, &SEKAI_OUT, &SMOOTH,
+		0.85, 0.85, 1.0, 1.0, 0, 0, 0, 0, 0.0, 1.0 };
+	start(view, view->scene_tree, false, &s, view->current.width / 2.0,
+		view->current.height / 2.0, NULL);
 }
 
-/* 닫기: 사라지기 직전의 트리를 복사해 그 자리에 두고 줄이며 지운다 */
-static void
-copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src)
+/* 최대화·스냅·복원: 바뀌기 전 상자를 기억해 두었다가 새 상자로 바뀌는 순간(view_moved) 옛 상자에서 늘려 보인다 */
+struct geo_pending {
+	struct wl_list link;
+	struct view *view;
+	struct wlr_box from;
+	int64_t at_ns;
+};
+static struct wl_list geo_pendings = { &geo_pendings, &geo_pendings };
+
+void
+sekai_anim_geometry_begin(struct view *view)
 {
-	struct wlr_scene_node *child;
-	wl_list_for_each(child, &src->children, link) {
-		if (!child->enabled) {
+	if (!animatable(view) || !view->mapped || view->minimized || server.grabbed_view == view
+			|| view->current.width <= 0 || view->current.height <= 0) {
+		return;
+	}
+	struct geo_pending *p;
+	wl_list_for_each(p, &geo_pendings, link) {
+		if (p->view == view) {
+			p->from = view->current;
+			p->at_ns = now_ns();
+			return;
+		}
+	}
+	p = znew(*p);
+	p->view = view;
+	p->from = view->current;
+	p->at_ns = now_ns();
+	wl_list_insert(&geo_pendings, &p->link);
+}
+
+void
+sekai_anim_view_moved(struct view *view)
+{
+	struct geo_pending *p, *tmp;
+	wl_list_for_each_safe(p, tmp, &geo_pendings, link) {
+		if (p->view != view) {
 			continue;
 		}
-		if (child->type == WLR_SCENE_NODE_TREE) {
+		/* 0.5초 안에 크기가 실제로 바뀌었을 때만 (앱이 응답 않으면 버린다) */
+		if (now_ns() - p->at_ns > 500000000LL) {
+			wl_list_remove(&p->link);
+			free(p);
+			return;
+		}
+		struct wlr_box to = view->current, from = p->from;
+		if (to.width == from.width && to.height == from.height) {
+			return;                  /* 아직 위치만 — 크기가 바뀌는 커밋을 기다린다 */
+		}
+		wl_list_remove(&p->link);
+		free(p);
+		/* 열기·복원 애니메이션이 도는 중이면(셸이 첫 창을 기억한 크기로 옮길 때 등) 끊지 않는다 — 진행 중인 애니메이션이
+		 *   새 위치·크기를 원래 값으로 받아 그대로 따라간다 */
+		if (to.width <= 0 || to.height <= 0 || running_for_tree(view->scene_tree)) {
+			return;
+		}
+		/* 새 상자 기준 좌표에서 옛 상자로 보이게 (비율 = 옛/새, 이동 = 옛 위치 − 새 위치) 시작해 제자리로 */
+		struct anim_spec s = { 400, 1, &SEKAI_OUT, &SMOOTH,
+			(double)from.width / to.width, (double)from.height / to.height, 1.0, 1.0,
+			from.x - to.x, from.y - to.y, 0, 0, 1.0, 1.0 };
+		start(view, view->scene_tree, false, &s, 0, 0, NULL);
+		return;
+	}
+}
+
+/* 닫기·셸 화면 사라짐: 사라지기 직전의 트리를 복사해 그 자리에 둔다 */
+/* force: 꺼져 있어도 복사할 트리 — 창이 닫히는 순간 wlroots 가 본문(앱 표면) 트리를 먼저 끈다 */
+static void
+copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src, struct wlr_scene_tree *force)
+{
+	/* 본문 트리 안쪽(앱 표면들)은 켜짐과 상관없이 모두 — 바깥(제목줄 단추의 마우스 올림 그림 등)은 켜진 것만 */
+	bool inside = force && src == force;
+	struct wlr_scene_node *child;
+	wl_list_for_each(child, &src->children, link) {
+		if (!inside && !child->enabled && !(force && child == &force->node)) {
+			continue;
+		}
+		switch (child->type) {
+		case WLR_SCENE_NODE_TREE: {
 			struct wlr_scene_tree *t = wlr_scene_tree_create(dst);
-			if (!t) {
-				continue;
+			if (t) {
+				wlr_scene_node_set_position(&t->node, child->x, child->y);
+				/* 본문 트리 안쪽이면 그 아래도 모두 */
+				copy_tree(t, wlr_scene_tree_from_node(child), inside ? wlr_scene_tree_from_node(child) : force);
 			}
-			wlr_scene_node_set_position(&t->node, child->x, child->y);
-			copy_tree(t, wlr_scene_tree_from_node(child));
-		} else if (child->type == WLR_SCENE_NODE_BUFFER) {
+			break;
+		}
+		case WLR_SCENE_NODE_BUFFER: {
 			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(child);
-			if (!b->buffer) {
-				continue;
+			/* 닫히는 순간엔 앱 표면의 장면 버퍼가 이미 비었을 수 있다 — 표면에 남은 마지막 버퍼를 쓴다 (Mango 와 같게) */
+			struct wlr_buffer *buf = b->buffer;
+			int dw = b->dst_width, dh = b->dst_height;
+			struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(b);
+			if (!buf && ss && ss->surface && ss->surface->buffer) {
+				buf = &ss->surface->buffer->base;
+				if (dw <= 0 || dh <= 0) {
+					dw = ss->surface->current.width;
+					dh = ss->surface->current.height;
+				}
 			}
-			struct wlr_scene_buffer *c = wlr_scene_buffer_create(dst, b->buffer);
+			if (!buf) {
+				break;
+			}
+			struct wlr_scene_buffer *c = wlr_scene_buffer_create(dst, buf);
 			if (!c) {
-				continue;
+				break;
 			}
 			wlr_scene_node_set_position(&c->node, child->x, child->y);
-			wlr_scene_buffer_set_source_box(c, &b->src_box);
-			wlr_scene_buffer_set_dest_size(c, b->dst_width, b->dst_height);
+			if (b->buffer) {
+				wlr_scene_buffer_set_source_box(c, &b->src_box);
+			}
+			wlr_scene_buffer_set_dest_size(c, dw, dh);
 			wlr_scene_buffer_set_transform(c, b->transform);
 			wlr_scene_buffer_set_opacity(c, b->opacity);
-		} else if (child->type == WLR_SCENE_NODE_RECT) {
+			wlr_scene_buffer_set_filter_mode(c, b->filter_mode);
+			wlr_scene_buffer_set_corner_radii(c, b->corners);
+			break;
+		}
+		case WLR_SCENE_NODE_RECT: {
 			struct wlr_scene_rect *r = wlr_scene_rect_from_node(child);
 			struct wlr_scene_rect *c = wlr_scene_rect_create(dst, r->width, r->height, r->color);
 			if (c) {
 				wlr_scene_node_set_position(&c->node, child->x, child->y);
+				wlr_scene_rect_set_corner_radii(c, r->corners);
 			}
+			break;
+		}
+		default:
+			break;                  /* 그림자·흐림은 복사하지 않는다 (사라지는 순간이라 티가 안 난다) */
 		}
 	}
+}
+
+/*
+ * at_root: 셸 화면(레이어) — labwc 는 출력의 레이어 층(output->layer_tree[i]) 자식이 모두 진짜 레이어라고 여겨
+ * 꼬리표(node->data) 없는 복사본이 끼면 assert 로 죽는다. 그래서 복사본은 장면 맨 위 트리에 두고, 원본을 담은
+ * 맨 위 층 바로 위에 놓아 겹침 순서를 지킨다. 창 트리는 꼬리표 없는 노드를 건너뛰어 원본 바로 옆에 둬도 된다.
+ */
+static struct wlr_scene_tree *
+snapshot(struct wlr_scene_tree *src, struct wlr_scene_tree *force, bool at_root)
+{
+	if (!src->node.parent) {
+		return NULL;
+	}
+	struct wlr_scene_tree *parent = src->node.parent;
+	struct wlr_scene_node *above = &src->node;
+	int x = src->node.x, y = src->node.y;
+	if (at_root) {
+		parent = &server.scene->tree;
+		while (above->parent && above->parent != parent) {
+			above = &above->parent->node;
+		}
+		if (above->parent != parent) {
+			return NULL;
+		}
+		wlr_scene_node_coords(&src->node, &x, &y);
+	}
+	struct wlr_scene_tree *copy = wlr_scene_tree_create(parent);
+	if (!copy) {
+		return NULL;
+	}
+	wlr_scene_node_set_position(&copy->node, x, y);
+	wlr_scene_node_place_above(&copy->node, above);
+	copy_tree(copy, src, force);
+	return copy;
 }
 
 void
 sekai_anim_close(struct view *view)
 {
-	if (!animatable(view) || !view->scene_tree->node.enabled || view->minimized
-			|| !view->scene_tree->node.parent) {
+	if (watch_taken_and_clear(view, NULL)) {
 		return;
 	}
-	cancel_for_view(view);
-	struct wlr_scene_tree *copy = wlr_scene_tree_create(view->scene_tree->node.parent);
+	close_view_now(view);
+}
+
+static void
+close_view_now(struct view *view)
+{
+	if (!animatable(view) || !view->scene_tree->node.enabled || view->minimized) {
+		return;
+	}
+	cancel_for_tree(view->scene_tree);
+	struct wlr_scene_tree *copy = snapshot(view->scene_tree, view->content_tree, false);
 	if (!copy) {
 		return;
 	}
-	wlr_scene_node_set_position(&copy->node, view->scene_tree->node.x, view->scene_tree->node.y);
-	wlr_scene_node_place_above(&copy->node, &view->scene_tree->node);
-	copy_tree(copy, view->scene_tree);
-	struct anim *anim = start(NULL, copy, true, 160, 1.0, 0.88, 1.0, 0.0, NULL);
-	anim->pivot_x = view->current.width / 2;
-	anim->pivot_y = view->current.height / 2;
-	wlr_log(WLR_DEBUG, "sekai: close animation");
+	/* windowsOut (sekaiIn 300ms) popin 85% — 처음에 살짝 커졌다 줄어든다. 투명도는 fade (smooth 500ms) */
+	static const struct anim_spec s = { 300, 500, &SEKAI_IN, &SMOOTH,
+		1.0, 1.0, 0.85, 0.85, 0, 0, 0, 0, 1.0, 0.0 };
+	start(NULL, copy, true, &s, view->current.width / 2.0, view->current.height / 2.0, NULL);
 }
 
 void
 sekai_anim_view_destroy(struct view *view)
 {
-	cancel_for_view(view);
+	struct anim *anim, *tmp;
+	wl_list_for_each_safe(anim, tmp, &anims, link) {
+		if (anim->view == view) {
+			anim_free(anim, false);
+		}
+	}
+	struct close_watch *w = find_watch(view, NULL);
+	if (w) {
+		watch_free(w);
+	}
+	struct geo_pending *p, *ptmp;
+	wl_list_for_each_safe(p, ptmp, &geo_pendings, link) {
+		if (p->view == view) {
+			wl_list_remove(&p->link);
+			free(p);
+		}
+	}
+}
+
+/* ── 셸 화면 (레이어) ─────────────────────────────── */
+
+void
+sekai_anim_layer_map(struct wlr_scene_tree *tree, struct wlr_surface *surface, int width, int height,
+		enum sekai_layer_anim kind)
+{
+	if (!anim_enabled() || kind == SEKAI_LAYER_ANIM_NONE || !tree) {
+		return;
+	}
+	watch_surface(surface, NULL, tree, kind);
+	cancel_for_tree(tree);
+	/* layersIn (sekaiOut 300ms) popin 94% · fadeLayers (smooth 300ms) — slide 는 위에서 내려온다 */
+	struct anim_spec s = { 300, 300, &SEKAI_OUT, &SMOOTH,
+		0.94, 0.94, 1.0, 1.0, 0, 0, 0, 0, 0.0, 1.0 };
+	if (kind == SEKAI_LAYER_ANIM_FADE) {
+		s.sx0 = s.sy0 = 1.0;
+	} else if (kind == SEKAI_LAYER_ANIM_SLIDE_TOP) {
+		s.sx0 = s.sy0 = 1.0;
+		s.ty0 = -height;
+	}
+	start(NULL, tree, false, &s, width / 2.0, height / 2.0, NULL);
+}
+
+void
+sekai_anim_layer_unmap(struct wlr_scene_tree *tree, int width, int height, enum sekai_layer_anim kind)
+{
+	if (watch_taken_and_clear(NULL, tree)) {
+		return;
+	}
+	unmap_layer_now(tree, width, height, kind);
+}
+
+static void
+unmap_layer_now(struct wlr_scene_tree *tree, int width, int height, enum sekai_layer_anim kind)
+{
+	if (!anim_enabled() || kind == SEKAI_LAYER_ANIM_NONE || !tree || !tree->node.enabled) {
+		return;
+	}
+	cancel_for_tree(tree);
+	struct wlr_scene_tree *copy = snapshot(tree, NULL, true);
+	if (!copy) {
+		return;
+	}
+	/* layersOut (smooth 200ms) popin 96% */
+	struct anim_spec s = { 200, 200, &SMOOTH, &SMOOTH,
+		1.0, 1.0, 0.96, 0.96, 0, 0, 0, 0, 1.0, 0.0 };
+	if (kind == SEKAI_LAYER_ANIM_FADE) {
+		s.sx1 = s.sy1 = 1.0;
+	} else if (kind == SEKAI_LAYER_ANIM_SLIDE_TOP) {
+		s.sx1 = s.sy1 = 1.0;
+		s.ty1 = -height;
+	}
+	start(NULL, copy, true, &s, width / 2.0, height / 2.0, NULL);
 }

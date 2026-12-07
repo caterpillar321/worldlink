@@ -31,6 +31,7 @@
 #include "common/string-helpers.h"
 #include "config/rcxml.h"
 #include "labwc.h"
+#include "sekai-anim.h"
 #include "layers.h"
 #include "node.h"
 #include "output-state.h"
@@ -275,6 +276,7 @@ handle_output_frame(struct wl_listener *listener, void *data)
 
 	pending->tearing_page_flip = output_get_tearing_allowance(output);
 
+	sekai_anim_output_frame();   /* SekaiOS: 애니메이션을 이 프레임으로 */
 	lab_wlr_scene_output_commit(scene_output, pending);
 
 	struct timespec now = { 0 };
