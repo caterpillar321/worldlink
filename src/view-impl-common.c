@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* view-impl-common.c: common code for shell view->impl functions */
 #include "view-impl-common.h"
+#include "sekai-anim.h"
 #include "foreign-toplevel/foreign.h"
 #include "labwc.h"
 #include "view.h"
@@ -10,6 +11,7 @@ void
 view_impl_map(struct view *view)
 {
 	view_update_visibility(view);
+	sekai_anim_open(view);   /* SekaiOS */
 
 	/* Leave minimized, if minimized before map */
 	if (!view->minimized) {
@@ -44,6 +46,7 @@ view_impl_map(struct view *view)
 void
 view_impl_unmap(struct view *view)
 {
+	sekai_anim_close(view);  /* SekaiOS: 사라지기 전에 복사 */
 	view_update_visibility(view);
 
 	/*

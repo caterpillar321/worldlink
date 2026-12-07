@@ -9,6 +9,7 @@
 #include <wlr/types/wlr_security_context_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include "action.h"
+#include "sekai-anim.h"
 #include "buffer.h"
 #include "common/box.h"
 #include "common/list.h"
@@ -740,7 +741,13 @@ _minimize(struct view *view, bool minimized, bool *need_refocus)
 
 	view->minimized = minimized;
 	wl_signal_emit_mutable(&view->events.minimized, NULL);
-	view_update_visibility(view);
+	/* SekaiOS: 작아지며 사라지고 커지며 나타난다 */
+	if (!minimized || !sekai_anim_minimize(view, view_update_visibility)) {
+		view_update_visibility(view);
+		if (!minimized) {
+			sekai_anim_unminimize(view);
+		}
+	}
 
 	/*
 	 * Need to focus a different view when:
@@ -2491,6 +2498,7 @@ view_init(struct view *view)
 void
 view_destroy(struct view *view)
 {
+	sekai_anim_view_destroy(view);
 	assert(view);
 
 	wl_signal_emit_mutable(&view->events.destroy, NULL);
