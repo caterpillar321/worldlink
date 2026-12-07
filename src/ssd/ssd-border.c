@@ -66,6 +66,8 @@ ssd_border_create(struct ssd *ssd)
 		 */
 		subtree->ring = lab_wlr_scene_rect_create(ssd->border.ring_tree, 1, 1, color);
 		wlr_scene_rect_set_sekai_ring(subtree->ring, theme->border_width);
+		/* 고리는 창 전체를 덮는 크기 — 클릭을 받으면 창 내용 클릭이 안 먹었다 (크기 조절 자리는 SSD 의 extents 가 맡는다) */
+		subtree->ring->accepts_input = false;
 		wlr_scene_node_set_enabled(&subtree->ring->node, active);
 	}
 
