@@ -468,6 +468,12 @@ view_set_activated(struct view *view, bool activated)
 {
 	assert(view);
 	ssd_set_active(view->ssd, activated);
+	for (int i = 0; i < 2; i++) {               /* SekaiOS: CSD 창의 테두리 고리도 활성·비활성 색 */
+		if (view->sekai_csd_ring[i]) {
+			wlr_scene_node_set_enabled(&view->sekai_csd_ring[i]->node,
+				(i == SSD_ACTIVE) == activated);
+		}
+	}
 	if (view->impl->set_activated) {
 		view->impl->set_activated(view, activated);
 	}

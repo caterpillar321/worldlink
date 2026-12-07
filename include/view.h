@@ -180,6 +180,12 @@ struct view {
 	 * is requested (created by background-effect.c).
 	 */
 	struct wlr_scene_tree *blur_tree;
+	/*
+	 * SekaiOS: 앱이 제목줄을 그리는 창(CSD)의 테두리 고리 — 활성·비활성 둘, 창 나무 맨 위 (SSD 창은 ssd.c 의 고리).
+	 * WorldLink 처럼 모든 창에 1px 테두리. ssd.c ssd_sekai_round_content 가 만들고 맞춘다
+	 */
+	struct wlr_scene_tree *sekai_csd_ring_tree;
+	struct wlr_scene_rect *sekai_csd_ring[2];
 
 	/* These are never NULL and an empty string is set instead. */
 	char *title;

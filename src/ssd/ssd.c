@@ -281,6 +281,62 @@ sekai_round_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 	wlr_scene_buffer_set_corner_radii(buffer, radii);   /* 같은 값이면 SceneFX 가 건너뛴다 */
 }
 
+/*
+ * SekaiOS: 앱이 제목줄을 그리는 창의 테두리 고리 (scenefx 0003) — 안쪽 상자 = 창 영역(view->current, 0,0 기준),
+ * 최대화·전체 화면이면 숨기고 타일·스냅이면 각지게. 고리는 클릭을 받지 않는다 (앱 가장자리 크기 조절은 그대로)
+ */
+static void
+sekai_csd_ring_update(struct view *view, bool csd, int radius)
+{
+	bool show = csd && view->maximized != VIEW_AXIS_BOTH && !view->fullscreen
+		&& view->current.width > 0 && view->current.height > 0;
+	if (!show) {
+		if (view->sekai_csd_ring_tree) {
+			wlr_scene_node_set_enabled(&view->sekai_csd_ring_tree->node, false);
+		}
+		return;
+	}
+	int bw = rc.theme->border_width;
+	if (bw <= 0) {
+		return;
+	}
+	if (!view->sekai_csd_ring_tree) {
+		view->sekai_csd_ring_tree = wlr_scene_tree_create(view->scene_tree);
+		if (!view->sekai_csd_ring_tree) {
+			return;
+		}
+		for (int i = 0; i < 2; i++) {
+			struct wlr_scene_rect *r = wlr_scene_rect_create(view->sekai_csd_ring_tree, 1, 1,
+				rc.theme->window[i].border_color);
+			if (!r) {
+				continue;
+			}
+			wlr_scene_rect_set_sekai_ring(r, bw);
+			r->accepts_input = false;
+			wlr_scene_node_set_enabled(&r->node, (i == SSD_ACTIVE) == (view == server.active_view));
+			view->sekai_csd_ring[i] = r;
+		}
+	}
+	struct wlr_scene_node *tn = &view->sekai_csd_ring_tree->node;
+	wlr_scene_node_set_enabled(tn, true);
+	if (tn->parent && tn->link.next != &tn->parent->children) {
+		wlr_scene_node_raise_to_top(tn);
+	}
+	int m = bw + 1;
+	int r_in = MAX(radius, 0);
+	for (int i = 0; i < 2; i++) {
+		struct wlr_scene_rect *r = view->sekai_csd_ring[i];
+		if (!r) {
+			continue;
+		}
+		wlr_scene_rect_set_color(r, rc.theme->window[i].border_color);   /* 테마가 바뀌었을 수 있다 */
+		wlr_scene_node_set_position(&r->node, -m, -m);
+		wlr_scene_rect_set_size(r, view->current.width + 2 * m, view->current.height + 2 * m);
+		wlr_scene_rect_set_corner_radii(r, (struct fx_corner_radii){
+			.top_left = r_in, .top_right = r_in, .bottom_left = r_in, .bottom_right = r_in });
+	}
+}
+
 void
 ssd_sekai_round_content(struct view *view)
 {
@@ -308,8 +364,10 @@ ssd_sekai_round_content(struct view *view)
 		radius = ssd_sekai_bottom_radius(view->ssd) - rc.theme->border_width;
 	} else if (csd && view->maximized != VIEW_AXIS_BOTH && !view->fullscreen && !view->shaded
 			&& !view->tiled && !view->tiled_region) {
-		radius = rc.corner_radius;
+		/* 테두리 고리 안쪽 — 겉으로 보이는 곡선이 SSD 창과 같게 (반지름 − 두께) */
+		radius = rc.corner_radius - rc.theme->border_width;
 	}
+	sekai_csd_ring_update(view, csd, radius);
 	struct wlr_surface *clip_surface = NULL;
 	struct wlr_box clip = {0};
 	if (csd && view->type == LAB_XDG_SHELL_VIEW && view->surface) {
