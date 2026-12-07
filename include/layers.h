@@ -23,6 +23,9 @@ struct lab_layer_surface {
 	struct wl_listener output_destroy;
 	struct wl_listener node_destroy;
 	struct wl_listener new_popup;
+
+	/* SekaiOS: 셸 화면 흐림 (SEKAI_LAYER_BLUR 이름 목록) */
+	struct wlr_scene_blur *sekai_blur;
 };
 
 struct lab_layer_popup {

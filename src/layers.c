@@ -8,6 +8,8 @@
 
 #include "layers.h"
 #include <assert.h>
+#include <fnmatch.h>
+#include <string.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -247,6 +249,96 @@ is_on_demand(struct wlr_layer_surface_v1 *layer_surface)
 		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
 }
 
+/*
+ * SekaiOS: 셸 화면(레이어) 흐림 — Hyprland 의 "layerrule = blur" + "ignorealpha" 와 같은 일.
+ *   GTK3 셸은 ext-background-effect-v1 을 말하지 못해서, 이름(namespace)이 SEKAI_LAYER_BLUR(':' 로 나눈
+ *   fnmatch 패턴)에 맞는 레이어 화면 아래에 화면 크기만 한 흐림 노드를 깐다. 투명도 마스크를 그 화면으로
+ *   두어 투명한 곳(둥근 모서리 바깥·그림자 여백)은 흐리지 않는다. (알파 문턱값은 SceneFX 0.5 다음 판부터)
+ */
+static bool
+sekai_layer_blur_match(const char *ns)
+{
+	static bool init;
+	static char *list;
+	if (!init) {
+		init = true;
+		const char *e = getenv("SEKAI_LAYER_BLUR");
+		list = (e && *e) ? xstrdup(e) : NULL;
+	}
+	if (!list || !ns) {
+		return false;
+	}
+	char *copy = xstrdup(list), *save = NULL;
+	bool hit = false;
+	for (char *t = strtok_r(copy, ":", &save); t; t = strtok_r(NULL, ":", &save)) {
+		if (!fnmatch(t, ns, 0)) {
+			hit = true;
+			break;
+		}
+	}
+	free(copy);
+	return hit;
+}
+
+static struct wlr_scene_buffer *
+sekai_find_surface_buffer(struct wlr_scene_tree *tree, struct wlr_surface *surface)
+{
+	struct wlr_scene_node *child;
+	wl_list_for_each(child, &tree->children, link) {
+		if (child->type == WLR_SCENE_NODE_TREE) {
+			struct wlr_scene_buffer *b = sekai_find_surface_buffer(
+				wlr_scene_tree_from_node(child), surface);
+			if (b) {
+				return b;
+			}
+		} else if (child->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(child);
+			struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(b);
+			if (ss && ss->surface == surface) {
+				return b;
+			}
+		}
+	}
+	return NULL;
+}
+
+static void
+sekai_layer_blur_update(struct lab_layer_surface *layer)
+{
+	if (!layer->scene_layer_surface) {
+		return;
+	}
+	struct wlr_layer_surface_v1 *ls = layer->scene_layer_surface->layer_surface;
+	if (!sekai_layer_blur_match(ls->namespace)) {
+		return;
+	}
+	int w = ls->surface->current.width;
+	int h = ls->surface->current.height;
+	if (!ls->surface->mapped || w <= 0 || h <= 0) {
+		if (layer->sekai_blur) {
+			wlr_scene_node_set_enabled(&layer->sekai_blur->node, false);
+		}
+		return;
+	}
+	struct wlr_scene_tree *tree = layer->scene_layer_surface->tree;
+	if (!layer->sekai_blur) {
+		layer->sekai_blur = wlr_scene_blur_create(tree, w, h);
+		if (!layer->sekai_blur) {
+			return;
+		}
+		wlr_log(WLR_DEBUG, "sekai: blur for layer '%s'", ls->namespace);
+	}
+	wlr_scene_blur_set_strength(layer->sekai_blur, rc.blur.strength);
+	wlr_scene_blur_set_size(layer->sekai_blur, w, h);
+	wlr_scene_node_set_position(&layer->sekai_blur->node, 0, 0);
+	wlr_scene_node_lower_to_bottom(&layer->sekai_blur->node);
+	wlr_scene_node_set_enabled(&layer->sekai_blur->node, true);
+	struct wlr_scene_buffer *buf = sekai_find_surface_buffer(tree, ls->surface);
+	if (buf && wlr_scene_blur_get_transparency_mask_source(layer->sekai_blur) != buf) {
+		wlr_scene_blur_set_transparency_mask_source(layer->sekai_blur, buf);
+	}
+}
+
 static void
 handle_surface_commit(struct wl_listener *listener, void *data)
 {
@@ -302,6 +394,7 @@ out:
 		 */
 		cursor_update_focus();
 	}
+	sekai_layer_blur_update(layer);
 }
 
 static void
@@ -330,6 +423,7 @@ handle_node_destroy(struct wl_listener *listener, void *data)
 	 * random free'd memory.
 	 */
 	layer->scene_layer_surface = NULL;
+	layer->sekai_blur = NULL; /* 트리와 함께 사라졌다 */
 
 	struct wlr_xdg_popup *popup, *tmp;
 	wl_list_for_each_safe(popup, tmp, &layer->layer_surface->popups, link) {
