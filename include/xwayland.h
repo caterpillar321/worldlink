@@ -58,7 +58,7 @@ struct xwayland_view {
 
 	/* Not (yet) implemented */
 /*	struct wl_listener set_role; */
-/*	struct wl_listener set_hints; */
+	struct wl_listener set_hints;   /* SekaiOS: X11 긴급 힌트 → 작업 표시줄 깜빡임 */
 
 	/* Events coming in from the view itself */
 	struct {

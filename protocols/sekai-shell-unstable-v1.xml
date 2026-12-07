@@ -38,7 +38,7 @@
     pixels. Desktops (workspaces) are numbered from 1.
   </description>
 
-  <interface name="sekai_shell_v1" version="5">
+  <interface name="sekai_shell_v1" version="6">
     <description summary="shell integration manager">
       On bind, a window event is sent for every mapped window, followed by
       the window's initial state and a done event on each window.
@@ -163,6 +163,26 @@
       <arg name="y" type="int"/>
     </event>
 
+    <request name="warp_cursor" since="6">
+      <description summary="move the pointer (layout coordinates)">
+        Used at login and when outputs change to put the pointer on the primary output, so new
+        windows open there (windows open on the output under the pointer).
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
+    <request name="set_magnifier_focus" since="6">
+      <description summary="point the magnifier at a spot (accessibility)">
+        With enabled 1 the magnifier centres on (x, y) in layout coordinates instead of the pointer
+        until the pointer moves - screen readers and the shell use it to follow keyboard focus and
+        the text caret. enabled 0 goes back to following the pointer.
+      </description>
+      <arg name="enabled" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
     <request name="set_magnifier">
       <description summary="screen magnifier (accessibility)">
         enabled 0 turns the magnifier off. scale is the zoom factor
@@ -173,7 +193,7 @@
     </request>
   </interface>
 
-  <interface name="sekai_window_v1" version="5">
+  <interface name="sekai_window_v1" version="6">
     <description summary="a window, as seen by the shell">
       State events are atomically applied by the done event.
     </description>
@@ -207,6 +227,7 @@
       <entry name="always_on_top" value="16"/>
       <entry name="sticky" value="32" summary="shown on every desktop"/>
       <entry name="tiled" value="64" summary="snapped to an edge or region by the compositor"/>
+      <entry name="fixed_size" value="128" since="6" summary="the client fixed its size (min = max) - shells don't snap it"/>
     </enum>
     <event name="state">
       <arg name="state" type="uint" enum="state"/>
@@ -258,6 +279,14 @@
         accessibility tools match windows to applications with it.
       </description>
       <arg name="pid" type="int"/>
+    </event>
+
+    <event name="urgent" since="6">
+      <description summary="the window wants attention">
+        The client asked to be activated without the user's say-so (xdg-activation without a
+        source surface, or an X11 urgency hint) while not focused. The compositor does not steal
+        focus; shells flash the taskbar button until the window is activated.
+      </description>
     </event>
 
     <request name="activate">

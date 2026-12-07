@@ -24,6 +24,7 @@
 #include "snap-constraints.h"
 #include "view.h"
 #include "ssd.h"
+#include "sekai-shell.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
 #include "workspaces.h"
@@ -981,6 +982,8 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
 
 	if (!token_data->had_valid_seat) {
 		wlr_log(WLR_INFO, "Denying focus request, seat wasn't supplied");
+		/* SekaiOS: 초점 없는 앱이 만든 토큰(wlroots 가 seat 를 지운다) — 백그라운드 앱의 주의 끌기. 깜빡이게 */
+		sekai_shell_view_urgent(view);
 		return;
 	}
 
@@ -998,6 +1001,17 @@ handle_xdg_activation_request(struct wl_listener *listener, void *data)
 
 	if (window_rules_get_property(view, "ignoreFocusRequest") == LAB_PROP_TRUE) {
 		wlr_log(WLR_INFO, "Ignoring focus request due to window rule configuration");
+		return;
+	}
+
+	/*
+	 * SekaiOS: 윈도우·WorldLink 처럼 근거 없는 활성화로 초점을 뺏지 않는다 — 토큰에 만든 표면이 없으면
+	 * (백그라운드 앱의 알림·벨 등) 셸이 작업 표시줄 단추를 깜빡이게만. 사용자가 실행한 앱(시작 메뉴·작업 표시줄이
+	 * 제 표면으로 토큰을 만든다)은 그대로 초점. 셸이 없으면 원래대로
+	 */
+	if (!token_data->had_valid_surface && sekai_shell_active() && view != server.active_view) {
+		wlr_log(WLR_INFO, "sekai: activation without a source surface - urgent instead of focus");
+		sekai_shell_view_urgent(view);
 		return;
 	}
 

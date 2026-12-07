@@ -9,6 +9,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/xwayland.h>
+#include <xcb/xcb_icccm.h>
 #include "buffer.h"
 #include "common/array.h"
 #include "common/macros.h"
@@ -23,6 +24,7 @@
 #include "view.h"
 #include "ssd.h"
 #include "view-impl-common.h"
+#include "sekai-shell.h"
 #include "window-rules.h"
 #include "workspaces.h"
 
@@ -437,6 +439,7 @@ handle_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&xwayland_view->set_strut_partial.link);
 	wl_list_remove(&xwayland_view->set_window_type.link);
 	wl_list_remove(&xwayland_view->set_icon.link);
+	wl_list_remove(&xwayland_view->set_hints.link);
 	wl_list_remove(&xwayland_view->focus_in.link);
 
 	wl_list_remove(&xwayland_view->on_view.always_on_top.link);
@@ -653,6 +656,19 @@ handle_set_strut_partial(struct wl_listener *listener, void *data)
 
 	if (view->mapped) {
 		output_update_all_usable_areas(false);
+	}
+}
+
+/* SekaiOS: X11 긴급 힌트(WM_HINTS UrgencyHint) — 초점 창이 아니면 셸이 작업 표시줄 단추를 깜빡이게 */
+static void
+handle_set_hints(struct wl_listener *listener, void *data)
+{
+	struct xwayland_view *xwayland_view =
+		wl_container_of(listener, xwayland_view, set_hints);
+	struct wlr_xwayland_surface *xsurface = xwayland_view->xwayland_surface;
+	if (xsurface && xsurface->hints
+			&& (xsurface->hints->flags & XCB_ICCCM_WM_HINT_X_URGENCY)) {
+		sekai_shell_view_urgent(&xwayland_view->base);
 	}
 }
 
@@ -1038,6 +1054,7 @@ xwayland_view_create(struct wlr_xwayland_surface *xsurface, bool mapped)
 	CONNECT_SIGNAL(xsurface, xwayland_view, set_strut_partial);
 	CONNECT_SIGNAL(xsurface, xwayland_view, set_window_type);
 	CONNECT_SIGNAL(xsurface, xwayland_view, set_icon);
+	CONNECT_SIGNAL(xsurface, xwayland_view, set_hints);
 	CONNECT_SIGNAL(xsurface, xwayland_view, focus_in);
 
 	/* Events from the view itself */

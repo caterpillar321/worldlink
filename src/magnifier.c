@@ -17,6 +17,24 @@
 static bool magnify_on;
 static double mag_scale = 0.0;
 
+/*
+ * SekaiOS (sekai-shell 6판 set_magnifier_focus): 키보드 초점·글자 커서 따라가기 — 셸이 정한 점을 커서 대신 가운데로.
+ * 정한 순간의 커서 자리를 봐 두고, 커서가 움직이면 다시 커서를 따라간다 (WorldLink 의 sekaizoomfocus 와 같게)
+ */
+static bool focus_on;
+static double focus_x, focus_y, focus_cur_x, focus_cur_y;
+
+static void
+magnifier_center(double *x, double *y)
+{
+	struct wlr_cursor *cursor = server.seat.cursor;
+	if (focus_on && (cursor->x != focus_cur_x || cursor->y != focus_cur_y)) {
+		focus_on = false;
+	}
+	*x = focus_on ? focus_x : cursor->x;
+	*y = focus_on ? focus_y : cursor->y;
+}
+
 /* Reuse a single scratch buffer */
 static struct wlr_buffer *tmp_buffer = NULL;
 static struct wlr_texture *tmp_texture = NULL;
@@ -50,8 +68,8 @@ magnifier_draw(struct output *output, struct wlr_buffer *output_buffer, struct w
 	};
 
 	/* Cursor position in per-output logical coordinate */
-	double cursor_logical_x = server.seat.cursor->x;
-	double cursor_logical_y = server.seat.cursor->y;
+	double cursor_logical_x, cursor_logical_y;
+	magnifier_center(&cursor_logical_x, &cursor_logical_y);   /* SekaiOS: 초점 지점이 있으면 그것 */
 	wlr_output_layout_output_coords(server.output_layout,
 		output->wlr_output, &cursor_logical_x, &cursor_logical_y);
 	/* Cursor position in per-output physical coordinate */
@@ -229,12 +247,34 @@ output_wants_magnification(struct output *output)
 		y = -1;
 		return false;
 	}
-	if (cursor->x == x && cursor->y == y) {
+	(void)cursor;
+	double cx, cy;
+	magnifier_center(&cx, &cy);       /* SekaiOS: 초점 지점을 따라갈 때도 다시 그린다 */
+	if (cx == x && cy == y) {
 		return false;
 	}
-	x = cursor->x;
-	y = cursor->y;
-	return output_nearest_to_cursor() == output;
+	x = cx;
+	y = cy;
+	return output_nearest_to((int)cx, (int)cy) == output;
+}
+
+void
+magnifier_set_focus(bool enabled, int x, int y)
+{
+	struct wlr_cursor *cursor = server.seat.cursor;
+	focus_on = enabled;
+	focus_x = x;
+	focus_y = y;
+	focus_cur_x = cursor->x;
+	focus_cur_y = cursor->y;
+	if (magnify_on) {
+		struct output *output;
+		wl_list_for_each(output, &server.outputs, link) {
+			if (output_is_usable(output)) {
+				wlr_output_schedule_frame(output->wlr_output);
+			}
+		}
+	}
 }
 
 static void

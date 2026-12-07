@@ -40,6 +40,7 @@
 #include <wlr/types/wlr_tearing_control_v1.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_keyboard_shortcuts_inhibit_v1.h>
 #include <wlr/types/wlr_xdg_foreign_registry.h>
 #include <wlr/types/wlr_xdg_foreign_v1.h>
 #include <wlr/types/wlr_xdg_foreign_v2.h>
@@ -87,6 +88,42 @@
 #define LAB_WLR_FRACTIONAL_SCALE_V1_VERSION 1
 #define LAB_WLR_LINUX_DMABUF_VERSION 4
 #define LAB_WLR_PRESENTATION_TIME_VERSION 2
+
+/* SekaiOS: keyboard-shortcuts-inhibit (server_init 에서 만든다) */
+struct sekai_inhibitor {
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+	struct wl_listener destroy;
+};
+
+static void
+sekai_set_inhibit(struct wlr_surface *surface, bool on)
+{
+	struct view *view = surface ? view_from_wlr_surface(surface) : NULL;
+	if (view && view->inhibits_keybinds != on) {
+		view_toggle_keybinds(view);
+	}
+}
+
+static void
+sekai_handle_inhibitor_destroy(struct wl_listener *listener, void *data)
+{
+	struct sekai_inhibitor *si = wl_container_of(listener, si, destroy);
+	sekai_set_inhibit(si->inhibitor->surface, false);
+	wl_list_remove(&si->destroy.link);
+	free(si);
+}
+
+static void
+sekai_handle_new_inhibitor(struct wl_listener *listener, void *data)
+{
+	struct wlr_keyboard_shortcuts_inhibitor_v1 *inhibitor = data;
+	struct sekai_inhibitor *si = znew(*si);
+	si->inhibitor = inhibitor;
+	si->destroy.notify = sekai_handle_inhibitor_destroy;
+	wl_signal_add(&inhibitor->events.destroy, &si->destroy);
+	wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+	sekai_set_inhibit(inhibitor->surface, true);
+}
 
 static void
 reload_config_and_theme(void)
@@ -305,6 +342,7 @@ allow_for_sandbox(const struct wlr_security_context_v1_state *security_state,
 		"zxdg_exporter_v1",
 		"zxdg_exporter_v2",
 		"zwp_idle_inhibit_manager_v1",
+		"zwp_keyboard_shortcuts_inhibit_manager_v1",   /* SekaiOS: 원격 데스크톱·VM 앱 (Flatpak) */
 		"zwp_pointer_constraints_v1",
 		"zxdg_output_manager_v1",
 	};
@@ -786,6 +824,18 @@ server_init(void)
 	server.security_context_manager_v1 =
 		wlr_security_context_manager_v1_create(server.wl_display);
 	wlr_viewporter_create(server.wl_display);
+
+	/*
+	 * SekaiOS: keyboard-shortcuts-inhibit — 앱이 단축키를 잠시 가져간다 (설정 › 단축키의 새 키 입력받기,
+	 * 원격 데스크톱·가상 머신 창). 그 창이 초점일 때만 labwc 단축키가 쉰다 (view->inhibits_keybinds, ToggleKeybinds 와 같은 것)
+	 */
+	struct wlr_keyboard_shortcuts_inhibit_manager_v1 *ksi =
+		wlr_keyboard_shortcuts_inhibit_v1_create(server.wl_display);
+	if (ksi) {
+		static struct wl_listener new_inhibitor;
+		new_inhibitor.notify = sekai_handle_new_inhibitor;
+		wl_signal_add(&ksi->events.new_inhibitor, &new_inhibitor);
+	}
 	wlr_single_pixel_buffer_manager_v1_create(server.wl_display);
 	wlr_fractional_scale_manager_v1_create(server.wl_display,
 		LAB_WLR_FRACTIONAL_SCALE_V1_VERSION);

@@ -30,8 +30,15 @@
 #include "view.h"
 #include "workspaces.h"
 #include "sekai-shell-unstable-v1-protocol.h"
+#include <wlr/types/wlr_xdg_shell.h>
+#include "input/cursor.h"
+#if HAVE_XWAYLAND
+#include <wlr/xwayland.h>
+#include <xcb/xcb_icccm.h>
+#endif
 
-#define SEKAI_SHELL_VERSION 5   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor */
+#define SEKAI_SHELL_VERSION 6   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
+                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size */
 
 struct shell_client {
 	struct wl_resource *resource;
@@ -60,6 +67,31 @@ static bool dragging;
 
 /* ── 상태 ─────────────────────────────────────────── */
 
+/* 6판: 앱이 크기를 못 박았는가 (최소 = 최대) — 셸은 이런 창을 스냅하지 않는다 (WorldLink 의 sekaiFixed) */
+static bool
+view_fixed_size(struct view *view)
+{
+	if (!view->surface) {
+		return false;
+	}
+	struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(view->surface);
+	if (t) {
+		struct wlr_xdg_toplevel_state *st = &t->current;
+		return st->min_width > 0 && st->min_height > 0
+			&& st->min_width == st->max_width && st->min_height == st->max_height;
+	}
+#if HAVE_XWAYLAND
+	struct wlr_xwayland_surface *x = wlr_xwayland_surface_try_from_wlr_surface(view->surface);
+	if (x && x->size_hints) {
+		xcb_size_hints_t *h = x->size_hints;
+		uint32_t both = XCB_ICCCM_SIZE_HINT_P_MIN_SIZE | XCB_ICCCM_SIZE_HINT_P_MAX_SIZE;
+		return (h->flags & both) == both && h->min_width > 0 && h->min_height > 0
+			&& h->min_width == h->max_width && h->min_height == h->max_height;
+	}
+#endif
+	return false;
+}
+
 static uint32_t
 view_state(struct view *view)
 {
@@ -84,6 +116,9 @@ view_state(struct view *view)
 	}
 	if (view->tiled || view->tiled_region) {
 		s |= SEKAI_WINDOW_V1_STATE_TILED;
+	}
+	if (view_fixed_size(view)) {
+		s |= SEKAI_WINDOW_V1_STATE_FIXED_SIZE;
 	}
 	return s;
 }
@@ -144,7 +179,11 @@ send_all(struct window_res *r, bool first)
 	sekai_window_v1_send_app_id(r->resource, v->app_id ? v->app_id : "");
 	struct view *parent = v->impl->get_parent ? v->impl->get_parent(v) : NULL;
 	sekai_window_v1_send_parent(r->resource, parent ? (uint32_t)parent->creation_id : 0);
-	sekai_window_v1_send_state(r->resource, view_state(v));
+	uint32_t state = view_state(v);
+	if (wl_resource_get_version(r->resource) < SEKAI_WINDOW_V1_STATE_FIXED_SIZE_SINCE_VERSION) {
+		state &= ~(uint32_t)SEKAI_WINDOW_V1_STATE_FIXED_SIZE;     /* 옛 셸엔 모르는 비트를 보내지 않는다 */
+	}
+	sekai_window_v1_send_state(r->resource, state);
 	send_geometry(r);
 	sekai_window_v1_send_desktop(r->resource, view_desktop(v));
 	sekai_window_v1_send_done(r->resource);
@@ -400,6 +439,22 @@ sekai_shell_view_unmapped(struct view *view)
 	}
 }
 
+/* 6판: 창이 주의를 끈다 — 초점은 뺏지 않고 셸이 작업 표시줄 단추를 깜빡이게 */
+void
+sekai_shell_view_urgent(struct view *view)
+{
+	struct view_entry *e = view ? entry_for(view) : NULL;
+	if (!e || view == server.active_view) {
+		return;
+	}
+	struct window_res *r;
+	wl_list_for_each(r, &e->resources, link) {
+		if (wl_resource_get_version(r->resource) >= SEKAI_WINDOW_V1_URGENT_SINCE_VERSION) {
+			sekai_window_v1_send_urgent(r->resource);
+		}
+	}
+}
+
 void
 sekai_shell_view_changed(struct view *view)
 {
@@ -544,11 +599,29 @@ m_query_cursor(struct wl_client *c, struct wl_resource *resource)
 	sekai_shell_v1_send_cursor(resource, (int32_t)server.seat.cursor->x, (int32_t)server.seat.cursor->y);
 }
 
+/* 6판: 커서를 옮긴다 — 로그인·출력 변경 때 주 모니터로 (새 창은 커서가 있는 출력에 뜬다) */
+static void
+m_warp_cursor(struct wl_client *c, struct wl_resource *resource, int32_t x, int32_t y)
+{
+	wlr_cursor_warp(server.seat.cursor, NULL, x, y);
+	cursor_update_focus();
+}
+
+/* 6판: 돋보기가 커서 대신 이 점을 — 키보드 초점·글자 커서 따라가기 (커서가 움직이면 다시 커서를) */
+static void
+m_set_magnifier_focus(struct wl_client *c, struct wl_resource *resource, uint32_t enabled,
+		int32_t x, int32_t y)
+{
+	magnifier_set_focus(!!enabled, x, y);
+}
+
 static const struct sekai_shell_v1_interface shell_impl = {
 	.destroy = m_destroy,
 	.set_magnifier = m_set_magnifier,
 	.query_layers = m_query_layers,
 	.query_cursor = m_query_cursor,
+	.warp_cursor = m_warp_cursor,
+	.set_magnifier_focus = m_set_magnifier_focus,
 };
 
 static void

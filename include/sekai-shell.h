@@ -10,6 +10,8 @@ bool sekai_shell_active(void);
 void sekai_shell_view_mapped(struct view *view);
 void sekai_shell_view_unmapped(struct view *view);
 void sekai_shell_view_changed(struct view *view);
+/* 6판: 창이 주의를 끈다 (활성화 요청을 들어주지 않았을 때·X11 긴급 힌트) — 초점 창이면 아무것도 */
+void sekai_shell_view_urgent(struct view *view);
 void sekai_shell_drag_begin(struct view *view, int x, int y);
 void sekai_shell_drag_motion(int x, int y);
 void sekai_shell_drag_end(struct view *view, int x, int y, bool cancelled);
