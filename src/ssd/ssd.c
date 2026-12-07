@@ -286,6 +286,88 @@ sekai_round_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 }
 
 /*
+ * SekaiOS: 앱이 제목줄을 그리는 창의 그림자 — 앱이 그리던 그림자는 창 영역으로 잘라 냈으므로(0025) labwc 가
+ * 기본 제목줄 창과 같은 진하기·퍼짐으로 붙인다. SceneFX 상자 그림자는 상자에서 흐림 값만큼 들어간 사각형을 흐리므로
+ * 상자 = 창 ± s, 흐림 = s (s = 테마 그림자 크기의 절반 — 그래야 기본 제목줄 창과 퍼짐이 같다). 창 밑은 잘라 낸다(반투명 창)
+ */
+static void
+sekai_csd_shadow_apply(struct view *view, bool active, int radius)
+{
+	struct wlr_scene_shadow *sh = view->sekai_csd_shadow;
+	if (!sh) {
+		return;
+	}
+	int i = active ? SSD_ACTIVE : SSD_INACTIVE;
+	/* 기본 제목줄 창(labwc 그림자 그림)과 퍼짐을 맞춘 값 — 그림자 크기 그대로면 두 배 넓게 퍼졌다 (화면 없는 labwc 로 재어 맞춤) */
+	int s = (rc.theme->window[i].shadow_size + 1) / 2;
+	if (s <= 0) {
+		wlr_scene_node_set_enabled(&sh->node, false);
+		return;
+	}
+	int w = view->current.width, h = view->current.height;
+	wlr_scene_node_set_enabled(&sh->node, true);
+	wlr_scene_node_set_position(&sh->node, -s, -s);
+	wlr_scene_shadow_set_size(sh, w + 2 * s, h + 2 * s);
+	wlr_scene_shadow_set_blur_sigma(sh, (float)s);
+	/*
+	 * radius 는 고리 안쪽 반지름 — 겉으로 보이는 창 곡선(고리 바깥)은 그보다 테두리 두께만큼 크다. 그림자 모양은 그
+	 * 바깥 곡선에 맞춘다. 창 밑 잘라 내기(반투명 창 밑에 그림자가 비치지 않게)는 가운데만 — 가장자리에서 그 반지름만큼
+	 * 안쪽 네모. 곡선으로 자르면 SceneFX 가 곡선 근처를 넓게 지워 귀퉁이에서 테두리 바로 바깥까지 그림자가 빠졌고,
+	 * 곡선 시작점의 밝은 칸 때문에 모서리가 "댕강" 잘린 듯 보였다 (사용자 지적, 12-07). 가장자리 띠는 창이 덮는다
+	 */
+	int ro = radius > 0 ? radius + MAX(rc.theme->border_width, 0) : 0;
+	wlr_scene_shadow_set_corner_radius(sh, ro);
+	wlr_scene_shadow_set_color(sh, rc.theme->window[i].shadow_color);
+	int in = MAX(ro, 1);
+	struct clipped_region clip = {0};
+	if (w > 2 * in && h > 2 * in) {
+		clip.area = (struct wlr_box){ s + in, s + in, w - 2 * in, h - 2 * in };
+	}
+	wlr_scene_shadow_set_clipped_region(sh, clip);
+}
+
+static void
+sekai_csd_shadow_update(struct view *view, bool show, int radius)
+{
+	if (show && (!rc.shadows_enabled
+			|| ((view->tiled || view->tiled_region) && !rc.shadows_on_tiled))) {
+		show = false;
+	}
+	if (!show) {
+		if (view->sekai_csd_shadow_tree) {
+			wlr_scene_node_set_enabled(&view->sekai_csd_shadow_tree->node, false);
+		}
+		return;
+	}
+	if (!view->sekai_csd_shadow_tree) {
+		view->sekai_csd_shadow_tree = wlr_scene_tree_create(view->scene_tree);
+		if (!view->sekai_csd_shadow_tree) {
+			return;
+		}
+		float none[4] = { 0, 0, 0, 0 };
+		view->sekai_csd_shadow = wlr_scene_shadow_create(view->sekai_csd_shadow_tree, 1, 1, 0, 1.0f, none);
+		if (view->sekai_csd_shadow) {
+			view->sekai_csd_shadow->node.data = NULL;
+		}
+	}
+	struct wlr_scene_node *tn = &view->sekai_csd_shadow_tree->node;
+	wlr_scene_node_set_enabled(tn, true);
+	if (tn->parent && tn->parent->children.next != &tn->link) {
+		wlr_scene_node_lower_to_bottom(tn);              /* 창 내용보다 아래 */
+	}
+	view->sekai_csd_shadow_radius = MAX(radius, 0);
+	sekai_csd_shadow_apply(view, view == server.active_view, radius);
+}
+
+void
+ssd_sekai_csd_shadow_set_active(struct view *view, bool active)
+{
+	if (view && view->sekai_csd_shadow_tree && view->sekai_csd_shadow_tree->node.enabled) {
+		sekai_csd_shadow_apply(view, active, view->sekai_csd_shadow_radius);
+	}
+}
+
+/*
  * SekaiOS: 앱이 제목줄을 그리는 창의 테두리 고리 (scenefx 0003) — 안쪽 상자 = 창 영역(view->current, 0,0 기준),
  * 최대화·전체 화면이면 숨기고 타일·스냅이면 각지게. 고리는 클릭을 받지 않는다 (앱 가장자리 크기 조절은 그대로)
  */
@@ -294,6 +376,7 @@ sekai_csd_ring_update(struct view *view, bool csd, int radius)
 {
 	bool show = csd && view->maximized != VIEW_AXIS_BOTH && !view->fullscreen
 		&& view->current.width > 0 && view->current.height > 0;
+	sekai_csd_shadow_update(view, show, radius);
 	if (!show) {
 		if (view->sekai_csd_ring_tree) {
 			wlr_scene_node_set_enabled(&view->sekai_csd_ring_tree->node, false);

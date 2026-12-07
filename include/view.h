@@ -90,6 +90,7 @@ enum view_layer {
 
 struct view;
 struct wlr_surface;
+struct wlr_scene_shadow;
 struct foreign_toplevel;
 
 /* Common to struct view and struct xwayland_unmanaged */
@@ -186,6 +187,10 @@ struct view {
 	 */
 	struct wlr_scene_tree *sekai_csd_ring_tree;
 	struct wlr_scene_rect *sekai_csd_ring[2];
+	/* SekaiOS: 앱이 제목줄을 그리는 창의 그림자 (SceneFX 상자 그림자, 창 아래 층) */
+	struct wlr_scene_tree *sekai_csd_shadow_tree;
+	struct wlr_scene_shadow *sekai_csd_shadow;
+	int sekai_csd_shadow_radius;
 
 	/* These are never NULL and an empty string is set instead. */
 	char *title;

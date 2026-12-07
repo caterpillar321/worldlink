@@ -908,8 +908,19 @@ copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src, struct wlr_sce
 			}
 			break;
 		}
+		case WLR_SCENE_NODE_SHADOW: {
+			/* 앱이 제목줄을 그리는 창의 그림자(SceneFX) — 안 옮기면 열고 닫을 때 그림자가 툭 나타나고 사라졌다 */
+			struct wlr_scene_shadow *sh = wlr_scene_shadow_from_node(child);
+			struct wlr_scene_shadow *c = wlr_scene_shadow_create(dst, sh->width, sh->height,
+				sh->corner_radius, sh->blur_sigma, sh->color);
+			if (c) {
+				wlr_scene_node_set_position(&c->node, child->x, child->y);
+				wlr_scene_shadow_set_clipped_region(c, sh->clipped_region);
+			}
+			break;
+		}
 		default:
-			break;                  /* 그림자·흐림은 복사하지 않는다 (사라지는 순간이라 티가 안 난다) */
+			break;                  /* 흐림은 복사하지 않는다 */
 		}
 	}
 }
