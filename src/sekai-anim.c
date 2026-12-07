@@ -124,6 +124,7 @@ struct anim {
 	/* 트리 좌표의 기준점(px, py)을 중심으로: 비율 (sx, sy), 이동 (tx, ty), 투명도 a */
 	double sx0, sy0, sx1, sy1, tx0, ty0, tx1, ty1, a0, a1;
 	double px, py;
+	bool fixed_pivot;              /* 기준점을 준 그대로 (최대화·스냅 — 왼쪽 위 기준으로 계산했다) */
 	void (*done)(struct view *view);
 	struct wl_listener tree_destroy;
 };
@@ -431,7 +432,9 @@ static void
 step(struct anim *anim, int64_t now)
 {
 	/* 처음 뜨는 창은 map 순간에 크기를 아직 모를 수 있다 — 크기가 잡히는 첫 프레임에 가운데를 정한다 */
-	if (anim->view && anim->px == 0 && anim->py == 0 && anim->sx0 != 1.0) {
+	/* (최대화·스냅은 왼쪽 위(0,0) 기준으로 비율·이동을 계산했으니 건너뛴다 — 가운데로 옮기면 첫 프레임이 오른쪽 아래로
+	 *   튀고 한쪽 변만 늘어나 보였다, 메인 PC 녹화로 확인) */
+	if (anim->view && !anim->fixed_pivot && anim->px == 0 && anim->py == 0 && anim->sx0 != 1.0) {
 		anim->px = anim->view->current.width / 2.0;
 		anim->py = anim->view->current.height / 2.0;
 	}
@@ -517,6 +520,7 @@ struct anim_spec {
 	int dur_ms, fade_ms;
 	const struct bezier *curve, *fade_curve;
 	double sx0, sy0, sx1, sy1, tx0, ty0, tx1, ty1, a0, a1;
+	bool fixed_pivot;
 };
 
 static struct anim *
@@ -538,6 +542,7 @@ start(struct view *view, struct wlr_scene_tree *tree, bool own, const struct ani
 	anim->a0 = s->a0; anim->a1 = s->a1;
 	anim->px = px;
 	anim->py = py;
+	anim->fixed_pivot = s->fixed_pivot;
 	anim->done = done;
 	anim->tree_destroy.notify = handle_tree_destroy;
 	wl_signal_add(&tree->node.events.destroy, &anim->tree_destroy);
@@ -574,23 +579,29 @@ slide_from_nearest_edge(struct view *view, double *tx, double *ty)
 	if (w <= 0 || h <= 0 || wlr_box_empty(&out)) {
 		return;
 	}
-	int d_top = (y + h / 2) - out.y, d_bottom = out.y + out.height - (y + h / 2);
-	int d_left = (x + w / 2) - out.x, d_right = out.x + out.width - (x + w / 2);
-	int dmin = d_top;
-	*ty = -(y + h - out.y);
-	if (d_bottom < dmin) {
-		dmin = d_bottom;
-		*tx = 0;
-		*ty = out.y + out.height - y;
+	/*
+	 * 다른 모니터와 맞닿은 가장자리는 빼고 고른다 — 그쪽에서 미끄러져 오면 창이 옆 화면을 지나 들어왔다
+	 * (가장자리 바로 바깥, 창 가운데 높이·너비의 점이 다른 출력 안이면 맞닿은 것). 다 맞닿았으면 미끄러짐 없이 나타나기만
+	 */
+	int cx = x + w / 2, cy = y + h / 2;
+	struct { int d; double tx, ty; double px, py; } e[4] = {
+		{ cy - out.y, 0, -(y + h - out.y), cx, out.y - 2 },
+		{ out.y + out.height - cy, 0, out.y + out.height - y, cx, out.y + out.height + 2 },
+		{ cx - out.x, -(x + w - out.x), 0, out.x - 2, cy },
+		{ out.x + out.width - cx, out.x + out.width - x, 0, out.x + out.width + 2, cy },
+	};
+	int best = -1;
+	for (int i = 0; i < 4; i++) {
+		if (wlr_output_layout_output_at(server.output_layout, e[i].px, e[i].py)) {
+			continue;
+		}
+		if (best < 0 || e[i].d < e[best].d) {
+			best = i;
+		}
 	}
-	if (d_left < dmin) {
-		dmin = d_left;
-		*ty = 0;
-		*tx = -(x + w - out.x);
-	}
-	if (d_right < dmin) {
-		*ty = 0;
-		*tx = out.x + out.width - x;
+	if (best >= 0) {
+		*tx = e[best].tx;
+		*ty = e[best].ty;
 	}
 }
 
@@ -797,7 +808,7 @@ sekai_anim_view_moved(struct view *view)
 		/* 새 상자 기준 좌표에서 옛 상자로 보이게 (비율 = 옛/새, 이동 = 옛 위치 − 새 위치) 시작해 제자리로 */
 		struct anim_spec s = { 400, 1, &SEKAI_OUT, &SMOOTH,
 			(double)from.width / to.width, (double)from.height / to.height, 1.0, 1.0,
-			from.x - to.x, from.y - to.y, 0, 0, 1.0, 1.0 };
+			from.x - to.x, from.y - to.y, 0, 0, 1.0, 1.0, true };
 		start(view, view->scene_tree, false, &s, 0, 0, NULL);
 		return;
 	}
