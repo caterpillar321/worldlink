@@ -240,16 +240,20 @@ sekai_round_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
 	sx -= ctx->origin_x;
 	sy -= ctx->origin_y;
 	if (ctx->clip_surface) {
+		/*
+		 * 본 표면만이 아니라 하위 표면(크롬의 웹 내용·링크 주소 말풍선 등)도 같은 창 영역으로 잘라 네 모서리를
+		 * 깎는다 — 본 표면만 깎으니 아래 귀퉁이를 덮는 하위 표면이 네모로 테두리 밖에 삐져나왔다 (사용자 지적).
+		 * 창 영역(view->current, 0,0 기준)을 이 버퍼 기준으로 옮긴 상자 — 본 표면이면 xdg geometry 와 같다
+		 */
+		int r = ctx->radius;
 		struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
-		if (ss && ss->surface == ctx->clip_surface) {
-			int r = ctx->radius;
-			wlr_scene_buffer_set_sekai_clip(buffer, r > 0 ? &ctx->clip : NULL);
-			wlr_scene_buffer_set_corner_radii(buffer, (struct fx_corner_radii){
-				.top_left = r, .top_right = r, .bottom_left = r, .bottom_right = r });
-			return;
+		struct wlr_box clip = ctx->clip;
+		if (!ss || ss->surface != ctx->clip_surface) {
+			clip = (struct wlr_box){ -sx, -sy, ctx->width, ctx->height };
 		}
-		wlr_scene_buffer_set_sekai_clip(buffer, NULL);
-		wlr_scene_buffer_set_corner_radii(buffer, (struct fx_corner_radii){0});
+		wlr_scene_buffer_set_sekai_clip(buffer, r > 0 ? &clip : NULL);
+		wlr_scene_buffer_set_corner_radii(buffer, (struct fx_corner_radii){
+			.top_left = r, .top_right = r, .bottom_left = r, .bottom_right = r });
 		return;
 	}
 	int bw = buffer->dst_width, bh = buffer->dst_height;
