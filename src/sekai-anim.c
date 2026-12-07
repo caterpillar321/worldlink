@@ -904,6 +904,7 @@ copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src, struct wlr_sce
 				wlr_scene_rect_set_corner_radii(c, r->corners);
 				/* 아래 둥근 테두리(0012)는 안쪽을 잘라 낸 U 자 — 안 옮기면 복사본이 꽉 찬 띠로 보였다 */
 				wlr_scene_rect_set_clipped_region(c, r->clipped_region);
+				wlr_scene_rect_set_sekai_ring(c, r->sekai_ring);     /* 테두리 고리 (scenefx 0003) */
 			}
 			break;
 		}

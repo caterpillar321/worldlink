@@ -162,7 +162,13 @@ set_squared_corners(struct ssd *ssd, bool enable)
 	int corner_width = ssd_get_corner_width();
 	struct theme *theme = rc.theme;
 
-	int x = enable ? 0 : corner_width;
+	/*
+	 * SekaiOS: 바탕은 늘 창 폭 — 위 두 모서리는 모서리 그림 대신 SceneFX 로 바탕을 깎는다 (테두리는 고리 하나,
+	 * ssd-border.c). 그림 + 반올림 보정 대신 화면 픽셀 단위로 그려 분수 배율에서도 곡선이 맞는다
+	 */
+	(void)corner_width;
+	int x = 0;
+	int r_in = enable ? 0 : MAX(rc.corner_radius - theme->border_width, 0);
 
 	enum ssd_active_state active;
 	FOR_EACH_ACTIVE_STATE(active) {
@@ -171,10 +177,12 @@ set_squared_corners(struct ssd *ssd, bool enable)
 		wlr_scene_node_set_position(&subtree->bar->node, x, 0);
 		wlr_scene_buffer_set_dest_size(subtree->bar,
 			MAX(width - 2 * x, 0), theme->titlebar_height);
+		wlr_scene_buffer_set_corner_radii(subtree->bar, (struct fx_corner_radii){
+			.top_left = r_in, .top_right = r_in });
 
-		wlr_scene_node_set_enabled(&subtree->corner_left->node, !enable);
+		wlr_scene_node_set_enabled(&subtree->corner_left->node, false);
 
-		wlr_scene_node_set_enabled(&subtree->corner_right->node, !enable);
+		wlr_scene_node_set_enabled(&subtree->corner_right->node, false);
 
 		/* (Un)round the corner buttons */
 		struct ssd_button *button;
@@ -308,7 +316,7 @@ ssd_titlebar_update(struct ssd *ssd)
 	/* Center buttons vertically within titlebar */
 	int y = (theme->titlebar_height - theme->window_button_height) / 2;
 	int x;
-	int bg_offset = maximized || squared ? 0 : corner_width;
+	int bg_offset = 0;   /* SekaiOS: 바탕은 늘 창 폭 (set_squared_corners) */
 
 	enum ssd_active_state active;
 	FOR_EACH_ACTIVE_STATE(active) {

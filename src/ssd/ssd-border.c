@@ -14,50 +14,6 @@
 #include "theme.h"
 #include "view.h"
 
-/*
- * SekaiOS: 아래 둥근 귀퉁이 조각 (r × r) — 테두리 색 4분의 1 고리를 2배 해상도로 그린다. 둥근 사각형에서 안쪽을
- * 잘라 내는 방식(SceneFX clipped_region)은 분수 배율에서 남아야 할 1 픽셀 줄이 위치에 따라 사라져, 창을 옮기면
- * 아래 테두리가 깜박였다 (메인 PC 녹화로 확인). 곧은 부분은 보통 사각형, 귀퉁이만 이 그림
- */
-static struct wlr_scene_buffer *
-sekai_corner_create(struct wlr_scene_tree *parent, int r, int bw, const float color[4], bool right,
-		struct lab_data_buffer **hold)
-{
-	*hold = NULL;
-	if (r <= bw || r <= 0) {
-		return NULL;
-	}
-	struct lab_data_buffer *buf = buffer_create_cairo(r, r, 2.0f);
-	if (!buf) {
-		return NULL;
-	}
-	cairo_t *cr = cairo_create(buf->surface);
-	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-	cairo_paint(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-	cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
-	/* 원의 중심 — 왼쪽 귀퉁이는 조각의 오른쪽 위, 오른쪽 귀퉁이는 왼쪽 위 (고리가 옆 테두리·아래 테두리에 이어진다) */
-	double cx = right ? 0.0 : r;
-	const double pi = 3.14159265358979323846;
-	double a0 = right ? 0.0 : pi / 2.0, a1 = right ? pi / 2.0 : pi;
-	cairo_new_path(cr);
-	cairo_arc(cr, cx, 0.0, r, a0, a1);
-	cairo_arc_negative(cr, cx, 0.0, r - bw, a1, a0);
-	cairo_close_path(cr);
-	cairo_fill(cr);
-	cairo_destroy(cr);
-	cairo_surface_flush(buf->surface);
-	struct wlr_scene_buffer *sb = lab_wlr_scene_buffer_create(parent, &buf->base);
-	/* 붙잡아 둔다 — 놓으면 SceneFX 가 텍스처만 남기고 버퍼를 끊어 닫기 애니메이션 복사본에서 빠진다 (theme.c sekai_hold) */
-	wlr_buffer_lock(&buf->base);
-	*hold = buf;
-	if (sb) {
-		wlr_scene_buffer_set_dest_size(sb, r, r);
-		wlr_scene_node_set_enabled(&sb->node, false);
-	}
-	return sb;
-}
-
 void
 ssd_border_create(struct ssd *ssd)
 {
@@ -102,10 +58,12 @@ ssd_border_create(struct ssd *ssd)
 			theme->border_width + corner_width,
 			-(ssd->titlebar.height + theme->border_width));
 
-		subtree->corner_bl = sekai_corner_create(parent, rc.corner_radius, theme->border_width, color, false,
-			&subtree->corner_buf[0]);
-		subtree->corner_br = sekai_corner_create(parent, rc.corner_radius, theme->border_width, color, true,
-			&subtree->corner_buf[1]);
+		/*
+		 * SekaiOS: 테두리는 고리 하나 — SceneFX 가 안쪽 상자(제목줄+내용)를 화면 픽셀로 반올림하고 그 바깥에
+		 * 고정 두께로 그린다 (scenefx 0003). 분수 배율에서도 늘 같은 두께, 모서리는 GPU 로 둥글게
+		 */
+		subtree->ring = lab_wlr_scene_rect_create(parent, 1, 1, color);
+		wlr_scene_rect_set_sekai_ring(subtree->ring, theme->border_width);
 	}
 
 	if (view->maximized == VIEW_AXIS_BOTH) {
@@ -181,6 +139,30 @@ ssd_border_update(struct ssd *ssd)
 	int top_x = ssd->titlebar.height <= 0 || ssd->state.was_squared
 		? 0
 		: theme->border_width + corner_width;
+
+	/* SekaiOS: 테두리 고리 (scenefx 0003) — 노드 상자 = 안쪽 상자(제목줄 위 ~ 내용 아래)를 (두께 + 1) 만큼 넓힌 것 */
+	if (ssd->border.subtrees[SSD_ACTIVE].ring) {
+		int rbw = theme->border_width;
+		int m = rbw + 1;
+		int top = ssd->titlebar.height > 0 ? -ssd->titlebar.height : 0;
+		int r_in = MAX(rc.corner_radius - rbw, 0);
+		int rt = (top < 0 && !ssd->state.was_squared) ? r_in : 0;
+		int rb = ssd_sekai_bottom_radius(ssd) > 0 ? r_in : 0;   /* 내용 아래 모서리와 같은 조건 (ssd.c) */
+		enum ssd_active_state st;
+		FOR_EACH_ACTIVE_STATE(st) {
+			struct ssd_border_subtree *sub = &ssd->border.subtrees[st];
+			wlr_scene_node_set_enabled(&sub->left->node, false);
+			wlr_scene_node_set_enabled(&sub->right->node, false);
+			wlr_scene_node_set_enabled(&sub->top->node, false);
+			wlr_scene_node_set_enabled(&sub->bottom->node, false);
+			/* 테두리 나무는 (−bw, 0) 에 있다 — 안쪽 상자의 왼쪽이 창 내용 왼쪽(0)이 되게 */
+			wlr_scene_node_set_position(&sub->ring->node, rbw - m, top - m);
+			wlr_scene_rect_set_size(sub->ring, width + 2 * m, (height - top) + 2 * m);
+			wlr_scene_rect_set_corner_radii(sub->ring, (struct fx_corner_radii){
+				.top_left = rt, .top_right = rt, .bottom_left = rb, .bottom_right = rb });
+		}
+		return;
+	}
 
 	/*
 	 * SekaiOS: 아래쪽 둥근 모서리 — 아래 테두리를 "바깥 둥근 사각형 − 안쪽 둥근 상자"(SceneFX clipped_region)로

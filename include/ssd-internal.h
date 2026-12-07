@@ -118,6 +118,8 @@ struct ssd {
 			/* SekaiOS: 아래 둥근 귀퉁이 — 테두리 색 4분의 1 고리 그림 (각진 상태면 꺼 둔다) */
 			struct wlr_scene_buffer *corner_bl, *corner_br;
 			struct lab_data_buffer *corner_buf[2];   /* 위 그림 — 붙잡아 둔다 (애니메이션 복사본에 빠지지 않게) */
+			/* SekaiOS: 테두리 고리 하나 (scenefx 0003) — 이것이 있으면 위 사각형 넷·귀퉁이 그림은 끈다 */
+			struct wlr_scene_rect *ring;
 		} subtrees[2]; /* indexed by enum ssd_active_state */
 	} border;
 
