@@ -869,7 +869,13 @@ geo_take_snap(struct geo_pending *p, struct view *view)
 void
 sekai_anim_geometry_begin(struct view *view)
 {
-	if (!animatable(view) || !view->mapped || view->minimized || server.grabbed_view == view
+	/*
+	 * 끌어서 스냅·크기 조절 중이면 건너뛴다 — 그런데 labwc 는 창 위에서 단추를 누르기만 해도 끌기를 대비해
+	 * grabbed_view 를 붙여 둔다(interactive_set_grab_context). 그것만 보면 제목줄의 최대화 단추를 누를 때도 끄는 중으로
+	 * 알고 애니메이션을 건너뛰었다 (P5405: "버튼을 직접 누르면 적용 안 됨"). 실제로 끌거나 크기를 바꾸는 중일 때만
+	 */
+	bool dragging = server.grabbed_view == view && server.input_mode != LAB_INPUT_STATE_PASSTHROUGH;
+	if (!animatable(view) || !view->mapped || view->minimized || dragging
 			|| view->current.width <= 0 || view->current.height <= 0) {
 		return;
 	}
