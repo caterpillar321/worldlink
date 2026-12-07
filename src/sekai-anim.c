@@ -35,6 +35,7 @@
 #include "output.h"
 #include "ssd.h"
 #include "view.h"
+#include "workspaces.h"
 
 /* ── 곡선 (CSS·Hyprland 와 같은 cubic-bezier) ─────────── */
 
@@ -872,33 +873,42 @@ copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src, struct wlr_sce
  * 꼬리표(node->data) 없는 복사본이 끼면 assert 로 죽는다. 그래서 복사본은 장면 맨 위 트리에 두고, 원본을 담은
  * 맨 위 층 바로 위에 놓아 겹침 순서를 지킨다. 창 트리는 꼬리표 없는 노드를 건너뛰어 원본 바로 옆에 둬도 된다.
  */
+/* src 의 복사본을 parent 안, above 바로 위에 — 화면에서 같은 자리에 보이게 좌표를 맞춘다 */
+static struct wlr_scene_tree *
+snapshot_into(struct wlr_scene_tree *src, struct wlr_scene_tree *force, struct wlr_scene_tree *parent,
+		struct wlr_scene_node *above)
+{
+	int sx, sy, px, py;
+	wlr_scene_node_coords(&src->node, &sx, &sy);
+	wlr_scene_node_coords(&parent->node, &px, &py);
+	struct wlr_scene_tree *copy = wlr_scene_tree_create(parent);
+	if (!copy) {
+		return NULL;
+	}
+	wlr_scene_node_set_position(&copy->node, sx - px, sy - py);
+	wlr_scene_node_place_above(&copy->node, above);
+	copy_tree(copy, src, force);
+	return copy;
+}
+
 static struct wlr_scene_tree *
 snapshot(struct wlr_scene_tree *src, struct wlr_scene_tree *force, bool at_root)
 {
 	if (!src->node.parent) {
 		return NULL;
 	}
-	struct wlr_scene_tree *parent = src->node.parent;
-	struct wlr_scene_node *above = &src->node;
-	int x = src->node.x, y = src->node.y;
-	if (at_root) {
-		parent = &server.scene->tree;
-		while (above->parent && above->parent != parent) {
-			above = &above->parent->node;
-		}
-		if (above->parent != parent) {
-			return NULL;
-		}
-		wlr_scene_node_coords(&src->node, &x, &y);
+	if (!at_root) {
+		return snapshot_into(src, force, src->node.parent, &src->node);
 	}
-	struct wlr_scene_tree *copy = wlr_scene_tree_create(parent);
-	if (!copy) {
+	struct wlr_scene_tree *root = &server.scene->tree;
+	struct wlr_scene_node *above = &src->node;
+	while (above->parent && above->parent != root) {
+		above = &above->parent->node;
+	}
+	if (above->parent != root) {
 		return NULL;
 	}
-	wlr_scene_node_set_position(&copy->node, x, y);
-	wlr_scene_node_place_above(&copy->node, above);
-	copy_tree(copy, src, force);
-	return copy;
+	return snapshot_into(src, force, root, above);
 }
 
 void
@@ -945,6 +955,68 @@ sekai_anim_view_destroy(struct view *view)
 		if (p->view == view) {
 			wl_list_remove(&p->link);
 			free(p);
+		}
+	}
+}
+
+/* ── 데스크톱 전환 ──────────────────────────────── */
+
+/* 창이 있는 출력의 너비 (없으면 1920) — 데스크톱은 모니터 너비만큼 옆으로 미끄러진다 */
+static int
+view_output_width(struct view *view)
+{
+	if (view->output && view->output->wlr_output) {
+		struct wlr_box box;
+		wlr_output_layout_get_box(server.output_layout, view->output->wlr_output, &box);
+		if (box.width > 0) {
+			return box.width;
+		}
+	}
+	return 1920;
+}
+
+/*
+ * workspaces 4 (400ms) sekaiOut slide — 윈도우 11 처럼 가로로. 번호가 큰 쪽으로 가면 옛 데스크톱 창은 왼쪽으로
+ * 빠지고 새 데스크톱 창은 오른쪽에서 들어온다. 옛 창은 트리가 곧 꺼지므로 복사본을 데스크톱 트리 밖(바로 위)에 둔다.
+ * (변환 노드가 없어 모니터마다 자르지는 못한다 — 여러 모니터면 옆 모니터로 잠깐 넘어가 보인다)
+ */
+void
+sekai_anim_workspace_switch(struct workspace *from, struct workspace *to)
+{
+	if (!anim_enabled() || !from || !to || from == to || !from->tree->node.parent) {
+		return;
+	}
+	int dir = 1;
+	struct workspace *ws;
+	wl_list_for_each(ws, &server.workspaces.all, link) {
+		if (ws == to) {
+			dir = -1;                  /* 목록에서 to 를 먼저 만났다 = 왼쪽(작은 번호)으로 */
+			break;
+		}
+		if (ws == from) {
+			break;
+		}
+	}
+	struct view *view;
+	wl_list_for_each(view, &server.views, link) {
+		if (!view->mapped || view->minimized || view->fullscreen || !view->scene_tree
+				|| view->visible_on_all_workspaces) {
+			continue;
+		}
+		int w = view_output_width(view);
+		if (view->workspace == from && view->scene_tree->node.enabled) {
+			struct wlr_scene_tree *copy = snapshot_into(view->scene_tree, view->content_tree,
+				from->tree->node.parent, &from->tree->node);
+			if (copy) {
+				struct anim_spec s = { 400, 1, &SEKAI_OUT, &SMOOTH,
+					1.0, 1.0, 1.0, 1.0, 0, 0, -dir * w, 0, 1.0, 1.0 };
+				start(NULL, copy, true, &s, 0, 0, NULL);
+			}
+		} else if (view->workspace == to) {
+			cancel_for_tree(view->scene_tree);
+			struct anim_spec s = { 400, 1, &SEKAI_OUT, &SMOOTH,
+				1.0, 1.0, 1.0, 1.0, dir * w, 0, 0, 0, 1.0, 1.0 };
+			start(view, view->scene_tree, false, &s, 0, 0, NULL);
 		}
 	}
 }

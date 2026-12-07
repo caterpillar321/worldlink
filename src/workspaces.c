@@ -20,6 +20,7 @@
 #include "config/rcxml.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "sekai-anim.h"
 #include "output.h"
 #include "show-desktop.h"
 #include "theme.h"
@@ -438,6 +439,9 @@ workspaces_switch_to(struct workspace *target, bool update_focus)
 	if (target == server.workspaces.current) {
 		return;
 	}
+
+	/* SekaiOS: 옛 데스크톱 창을 복사해 밀어내고 새 데스크톱 창을 미끄러뜨린다 (끄기 전에) */
+	sekai_anim_workspace_switch(server.workspaces.current, target);
 
 	/* Disable the old workspace */
 	wlr_scene_node_set_enabled(
