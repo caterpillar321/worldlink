@@ -91,6 +91,7 @@ struct rcxml {
 	enum render_bit_depth target_render_depth;
 	bool auto_enable_outputs;
 	bool reuse_output_mode;
+	bool sekai_animations;   /* SekaiOS: <core><sekaiAnimations> — 설정 › 애니메이션 효과 (다시 읽으면 바로) */
 	uint32_t allowed_interfaces;
 	bool xwayland_persistence;
 	bool primary_selection;

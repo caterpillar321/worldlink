@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include "idle.h"
+#include "output.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
@@ -86,6 +87,7 @@ idle_manager_create(struct wl_display *display)
 void
 idle_manager_notify_activity(struct wlr_seat *wlr_seat)
 {
+	sekai_output_wake();   /* SekaiOS */
 	/*
 	 * The display destroy event might have been triggered
 	 * already and thus the manager would be NULL. Due to

@@ -78,9 +78,39 @@ interactive_set_grab_context(const struct cursor_context *ctx)
 		cursor_get_resize_edges(server.seat.cursor, ctx);
 }
 
+/* SekaiOS: 끌기 전 상태 — Esc 로 되돌린다 */
+static struct {
+	struct view *view;
+	enum view_axis maximized;
+	enum lab_edge tiled;
+	struct wlr_box geo;
+} sekai_drag_from;
+
+void
+interactive_escape(struct view *view)
+{
+	if (sekai_drag_from.view == view) {
+		if (sekai_drag_from.maximized != VIEW_AXIS_NONE) {
+			view_maximize(view, sekai_drag_from.maximized);
+		} else if (sekai_drag_from.tiled != LAB_EDGE_NONE) {
+			view_snap_to_edge(view, sekai_drag_from.tiled, /*across_outputs*/ false, /*combine*/ false);
+		} else {
+			view_move_resize(view, sekai_drag_from.geo);
+		}
+	}
+	sekai_drag_from.view = NULL;
+	interactive_cancel(view);
+}
+
 void
 interactive_begin(struct view *view, enum input_mode mode, enum lab_edge edges)
 {
+	if (mode == LAB_INPUT_STATE_MOVE) {
+		sekai_drag_from.view = view;
+		sekai_drag_from.maximized = view->maximized;
+		sekai_drag_from.tiled = view->tiled;
+		sekai_drag_from.geo = view->pending;
+	}
 	assert(view);
 	/*
 	 * This function sets up an interactive move or resize operation, where

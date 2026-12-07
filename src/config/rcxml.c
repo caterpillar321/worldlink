@@ -1241,6 +1241,8 @@ entry(xmlNode *node, char *nodename, char *content)
 		}
 	} else if (!strcmp(nodename, "gap.core")) {
 		rc.gap = atoi(content);
+	} else if (!strcasecmp(nodename, "sekaianimations.core")) {
+		set_bool(content, &rc.sekai_animations);
 	} else if (!strcasecmp(nodename, "adaptiveSync.core")) {
 		set_adaptive_sync_mode(content, &rc.adaptive_sync);
 	} else if (!strcasecmp(nodename, "allowTearing.core")) {
@@ -1653,6 +1655,7 @@ rcxml_init(void)
 	rc.blur.strength = 1.0f;
 
 	rc.gap = 0;
+	rc.sekai_animations = true;
 	rc.adaptive_sync = LAB_ADAPTIVE_SYNC_DISABLED;
 	rc.allow_tearing = LAB_TEARING_DISABLED;
 	rc.target_render_depth = LAB_RENDER_BIT_DEPTH_DEFAULT;

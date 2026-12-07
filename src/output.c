@@ -1308,6 +1308,33 @@ output_usable_area_in_layout_coords(struct output *output)
 	return box;
 }
 
+/*
+ * SekaiOS: 화면을 끈(출력 전원 규약 — 전원 단추·자리 비움) 뒤 마우스·키 입력이 오면 다시 켠다
+ * (Hyprland 의 misc:mouse_move_enables_dpms·key_press_enables_dpms 와 같게). 꺼 둔 화면이 없으면 숫자만 보고 끝
+ */
+static int sekai_powered_off_count;
+
+void
+sekai_output_wake(void)
+{
+	if (sekai_powered_off_count <= 0) {
+		return;
+	}
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (!output->sekai_powered_off) {
+			continue;
+		}
+		output->sekai_powered_off = false;
+		if (!output->wlr_output->enabled) {
+			wlr_output_state_set_enabled(&output->pending, true);
+			output_state_commit(output);
+		}
+	}
+	sekai_powered_off_count = 0;
+	cursor_update_image(&server.seat);
+}
+
 void
 handle_output_power_manager_set_mode(struct wl_listener *listener, void *data)
 {
@@ -1322,8 +1349,16 @@ handle_output_power_manager_set_mode(struct wl_listener *listener, void *data)
 		}
 		wlr_output_state_set_enabled(&output->pending, false);
 		output_state_commit(output);
+		if (!output->sekai_powered_off) {
+			output->sekai_powered_off = true;
+			sekai_powered_off_count++;
+		}
 		break;
 	case ZWLR_OUTPUT_POWER_V1_MODE_ON:
+		if (output->sekai_powered_off) {
+			output->sekai_powered_off = false;
+			sekai_powered_off_count--;
+		}
 		if (event->output->enabled) {
 			return;
 		}

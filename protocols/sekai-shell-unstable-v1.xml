@@ -38,7 +38,7 @@
     pixels. Desktops (workspaces) are numbered from 1.
   </description>
 
-  <interface name="sekai_shell_v1" version="4">
+  <interface name="sekai_shell_v1" version="5">
     <description summary="shell integration manager">
       On bind, a window event is sent for every mapped window, followed by
       the window's initial state and a done event on each window.
@@ -150,6 +150,19 @@
       <description summary="all layer events for this query have been sent"/>
     </event>
 
+    <request name="query_cursor" since="5">
+      <description summary="ask where the pointer is">
+        The compositor answers with one cursor event (layout coordinates). Shells use it for hover
+        logic (taskbar previews) and placing things under the pointer.
+      </description>
+    </request>
+
+    <event name="cursor" since="5">
+      <description summary="pointer position (answer to query_cursor)"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+
     <request name="set_magnifier">
       <description summary="screen magnifier (accessibility)">
         enabled 0 turns the magnifier off. scale is the zoom factor
@@ -160,7 +173,7 @@
     </request>
   </interface>
 
-  <interface name="sekai_window_v1" version="4">
+  <interface name="sekai_window_v1" version="5">
     <description summary="a window, as seen by the shell">
       State events are atomically applied by the done event.
     </description>

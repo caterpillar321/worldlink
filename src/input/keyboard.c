@@ -533,6 +533,16 @@ handle_compositor_keybindings(struct keyboard *keyboard,
 	 * _all_ key press/releases are registered
 	 */
 	if (!locked) {
+		/* SekaiOS: 창을 끄는 중 Esc — 끌기 전 상태로 (최대화였으면 다시 최대화, 아니면 제자리). WorldLink 와 같게 */
+		if (server.input_mode == LAB_INPUT_STATE_MOVE && server.grabbed_view) {
+			for (int i = 0; i < keyinfo.translated.nr_syms; i++) {
+				if (keyinfo.translated.syms[i] == XKB_KEY_Escape) {
+					key_state_store_pressed_key_as_bound(event->keycode);
+					interactive_escape(server.grabbed_view);
+					return LAB_KEY_HANDLED_TRUE;
+				}
+			}
+		}
 		if (server.input_mode == LAB_INPUT_STATE_MENU) {
 			key_state_store_pressed_key_as_bound(event->keycode);
 			handle_menu_keys(&keyinfo.translated);

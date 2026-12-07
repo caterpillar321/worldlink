@@ -443,6 +443,8 @@ void interactive_begin(struct view *view, enum input_mode mode,
 	enum lab_edge edges);
 void interactive_finish(struct view *view);
 void interactive_cancel(struct view *view);
+/* SekaiOS: 끄는 중 Esc — 끌기 전 상태로 되돌리고 끝낸다 */
+void interactive_escape(struct view *view);
 
 /**
  * Returns the edge to snap a window to.

@@ -8,6 +8,7 @@
 #define LAB_NR_LAYERS (4)
 
 struct output {
+	bool sekai_powered_off;   /* SekaiOS: 출력 전원 규약으로 꺼 둠 — 입력이 오면 켠다 */
 	struct wl_list link; /* server.outputs */
 	struct wlr_output *wlr_output;
 	struct wlr_output_state pending;
@@ -83,5 +84,8 @@ void output_state_setup_hdr(struct output *output, bool silent);
  */
 void output_set_has_fullscreen_view(struct output *output,
 	bool has_fullscreen_view);
+
+/* SekaiOS: 입력이 오면 꺼 둔 화면을 켠다 (idle_manager_notify_activity 에서) */
+void sekai_output_wake(void);
 
 #endif // LABWC_OUTPUT_H

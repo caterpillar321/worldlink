@@ -31,6 +31,7 @@
 #include <wlr/util/log.h>
 #include "common/border.h"
 #include "common/mem.h"
+#include "config/rcxml.h"
 #include "labwc.h"
 #include "output.h"
 #include "ssd.h"
@@ -132,11 +133,12 @@ static int enabled = -1;
 static bool
 anim_enabled(void)
 {
+	/* 설정(rc.xml <core><sekaiAnimations>, 다시 읽으면 바로) · 환경 변수 SEKAI_ANIM=0 (시험·문제 찾기) */
 	if (enabled < 0) {
 		const char *e = getenv("SEKAI_ANIM");
 		enabled = !(e && !strcmp(e, "0"));
 	}
-	return enabled;
+	return enabled && rc.sekai_animations;
 }
 
 static int64_t

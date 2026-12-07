@@ -9,6 +9,7 @@
 #include <scenefx/types/wlr_scene.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
 #include "sekai-shell.h"
 #include "output.h"
 #include "common/macros.h"
@@ -30,7 +31,7 @@
 #include "workspaces.h"
 #include "sekai-shell-unstable-v1-protocol.h"
 
-#define SEKAI_SHELL_VERSION 4   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers */
+#define SEKAI_SHELL_VERSION 5   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor */
 
 struct shell_client {
 	struct wl_resource *resource;
@@ -536,10 +537,18 @@ m_query_layers(struct wl_client *c, struct wl_resource *resource)
 	sekai_shell_v1_send_layers_done(resource);
 }
 
+/* 5판: 커서 자리 (레이아웃 좌표) — 셸의 마우스 올림 판단(작업 표시줄 미리보기)·커서 밑에 놓기 */
+static void
+m_query_cursor(struct wl_client *c, struct wl_resource *resource)
+{
+	sekai_shell_v1_send_cursor(resource, (int32_t)server.seat.cursor->x, (int32_t)server.seat.cursor->y);
+}
+
 static const struct sekai_shell_v1_interface shell_impl = {
 	.destroy = m_destroy,
 	.set_magnifier = m_set_magnifier,
 	.query_layers = m_query_layers,
+	.query_cursor = m_query_cursor,
 };
 
 static void
