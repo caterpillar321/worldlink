@@ -24,6 +24,7 @@
 #include <time.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/util/box.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
@@ -53,6 +54,10 @@ struct bezier {
 static const struct bezier SEKAI_OUT = { 0.05, 0.9, 0.1, 1.02 };
 static const struct bezier SEKAI_IN = { 0.36, 0.0, 0.66, -0.4 };
 static const struct bezier SMOOTH = { 0.25, 0.1, 0.25, 1.0 };
+/* 창 크기 바뀜(최대화·되돌리기·스냅) — 시작이 덜 급한 감속. SEKAI_OUT 은 처음 두 프레임에 거리의 57% 를 가고 남은 4% 를
+ *   0.3초 넘게 기어가 "툭 튀고 질질 끄는" 느낌이었다 (사용자 지적, 12-07 — 프레임 단위로 잼) */
+/* 12-07 2차: 윈도우 11 실측(60Hz)에 맞춤 — 첫 프레임 10%·3프레임 60%·5프레임 93% 뒤 꼬리. 늘어난 모습이 짧게만 보인다 */
+static const struct bezier GEOMETRY = { 0.4, 0.85, 0.0, 1.0 };
 
 static double
 bez_axis(double a1, double a2, double t)
@@ -116,6 +121,10 @@ struct anim_node {
 	int ax, ay, aw, ah;            /* 마지막으로 우리가 넣은 값 — 다른 쪽이 바꿨는지 알려고 */
 	float aalpha;
 	bool sized, has_alpha;
+	/* CSD 창의 잘라 낼 상자(scenefx 0004 sekai_clip, 버퍼 기준) — 버퍼를 늘이고 줄일 때 같이 (안 그러면 늘어난 앱 그림자
+	 *   여백이 상자 안으로 들어와 크롬·탐색기 최대화 되돌리기 때 어두운 사각형이 지나갔다 — 사용자 지적, 12-07) */
+	struct wlr_box oclip, aclip;
+	bool has_clip;
 };
 
 struct anim {
@@ -131,6 +140,10 @@ struct anim {
 	double sx0, sy0, sx1, sy1, tx0, ty0, tx1, ty1, a0, a1;
 	double px, py;
 	bool fixed_pivot;              /* 기준점을 준 그대로 (최대화·스냅 — 왼쪽 위 기준으로 계산했다) */
+	/* 그림자 조각을 투명하게 (크기 애니메이션 — 창과 함께 2~3배로 커진 그림자가 진한 띠로 지나갔다). 끝나거나
+	 *   취소되면 restore_all 이 원래 투명도로 되돌린다 */
+	bool hide_shadow;
+	int fade_delay_ms;             /* 사라지기(나타나기)를 이만큼 늦게 시작 */
 	void (*done)(struct view *view);
 	struct wl_listener tree_destroy;
 };
@@ -341,6 +354,13 @@ track(struct anim *anim, struct wlr_scene_node *node)
 	an->has_alpha = node_alpha(node, &an->oalpha);
 	an->aalpha = an->oalpha;
 	remember_color(an, node);
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(node);
+		if (!wlr_box_empty(&b->sekai_clip)) {
+			an->oclip = an->aclip = b->sekai_clip;
+			an->has_clip = true;
+		}
+	}
 	an->destroy.notify = handle_node_destroy;
 	wl_signal_add(&node->events.destroy, &an->destroy);
 	wl_list_insert(&anim->nodes, &an->link);
@@ -370,10 +390,16 @@ map_y(const struct xf *x, double v)
 
 static void
 apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, const struct xf *x,
-		double parent_ox, double parent_oy, long parent_nx, long parent_ny)
+		double parent_ox, double parent_oy, long parent_nx, long parent_ny, bool shadow)
 {
 	struct wlr_scene_node *child;
 	wl_list_for_each(child, &tree->children, link) {
+		bool in_shadow = shadow;
+		if (!in_shadow && anim->hide_shadow && anim->view && child->type == WLR_SCENE_NODE_TREE) {
+			struct wlr_scene_tree *st = ssd_sekai_shadow_tree(anim->view);
+			in_shadow = (st && child == &st->node)
+				|| (anim->view->sekai_csd_shadow_tree && child == &anim->view->sekai_csd_shadow_tree->node);
+		}
 		struct anim_node *an = find_node(anim, child);
 		if (!an) {
 			an = track(anim, child);
@@ -407,12 +433,27 @@ apply_subtree(struct anim *anim, struct wlr_scene_tree *tree, const struct xf *x
 			an->ah = (int)fmax(1, map_y(x, abs_y + an->oh) - ny);
 			set_size(child, an->aw, an->ah);
 		}
+		if (child->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(child);
+			if (!wlr_box_empty(&b->sekai_clip) && (!an->has_clip || !wlr_box_equal(&b->sekai_clip, &an->aclip))) {
+				an->oclip = b->sekai_clip;       /* labwc 가 새로 넣은 상자 (앱 커밋) — 그것을 원래 값으로 */
+				an->has_clip = true;
+			}
+			if (an->has_clip && !wlr_box_empty(&b->sekai_clip)) {
+				long cx0 = map_x(x, abs_x + an->oclip.x), cy0 = map_y(x, abs_y + an->oclip.y);
+				long cx1 = map_x(x, abs_x + an->oclip.x + an->oclip.width);
+				long cy1 = map_y(x, abs_y + an->oclip.y + an->oclip.height);
+				an->aclip = (struct wlr_box){ (int)(cx0 - nx), (int)(cy0 - ny),
+					(int)fmax(1, cx1 - cx0), (int)fmax(1, cy1 - cy0) };
+				wlr_scene_buffer_set_sekai_clip(b, &an->aclip);
+			}
+		}
 		if (an->has_alpha) {
-			an->aalpha = an->oalpha * x->a;
+			an->aalpha = in_shadow ? 0.0f : an->oalpha * x->a;
 			set_alpha(an, child, an->aalpha);
 		}
 		if (child->type == WLR_SCENE_NODE_TREE) {
-			apply_subtree(anim, wlr_scene_tree_from_node(child), x, abs_x, abs_y, nx, ny);
+			apply_subtree(anim, wlr_scene_tree_from_node(child), x, abs_x, abs_y, nx, ny, in_shadow);
 		}
 	}
 }
@@ -436,6 +477,12 @@ restore_all(struct anim *anim)
 		float cur;
 		if (an->has_alpha && node_alpha(an->node, &cur) && fabsf(cur - an->aalpha) < 0.002f) {
 			set_alpha(an, an->node, an->oalpha);
+		}
+		if (an->has_clip && an->node->type == WLR_SCENE_NODE_BUFFER) {
+			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(an->node);
+			if (wlr_box_equal(&b->sekai_clip, &an->aclip)) {
+				wlr_scene_buffer_set_sekai_clip(b, &an->oclip);
+			}
 		}
 		wl_list_remove(&an->destroy.link);
 		wl_list_remove(&an->link);
@@ -469,7 +516,7 @@ step(struct anim *anim, int64_t now)
 	}
 	double el = (double)(now - anim->start_ns) / 1e6;
 	double k = bez_eval(anim->curve, fmin(1.0, fmax(0.0, el / anim->dur_ms)));
-	double ka = bez_eval(anim->fade_curve, fmin(1.0, fmax(0.0, el / anim->fade_ms)));
+	double ka = bez_eval(anim->fade_curve, fmin(1.0, fmax(0.0, (el - anim->fade_delay_ms) / anim->fade_ms)));
 	struct xf x = {
 		.sx = anim->sx0 + (anim->sx1 - anim->sx0) * k,
 		.sy = anim->sy0 + (anim->sy1 - anim->sy0) * k,
@@ -478,7 +525,7 @@ step(struct anim *anim, int64_t now)
 		.px = anim->px, .py = anim->py,
 		.a = (float)fmin(1.0, fmax(0.0, anim->a0 + (anim->a1 - anim->a0) * ka)),
 	};
-	apply_subtree(anim, anim->tree, &x, 0, 0, 0, 0);
+	apply_subtree(anim, anim->tree, &x, 0, 0, 0, 0, false);
 }
 
 void
@@ -491,7 +538,7 @@ sekai_anim_output_frame(void)
 	struct anim *anim, *tmp;
 	wl_list_for_each_safe(anim, tmp, &anims, link) {
 		double el = (double)(now - anim->start_ns) / 1e6;
-		if (el >= anim->dur_ms && el >= anim->fade_ms) {
+		if (el >= anim->dur_ms && el >= anim->fade_delay_ms + anim->fade_ms) {
 			anim_free(anim, true);
 			continue;
 		}
@@ -550,6 +597,7 @@ struct anim_spec {
 	const struct bezier *curve, *fade_curve;
 	double sx0, sy0, sx1, sy1, tx0, ty0, tx1, ty1, a0, a1;
 	bool fixed_pivot;
+	int fade_delay_ms;
 };
 
 static struct anim *
@@ -564,6 +612,7 @@ start(struct view *view, struct wlr_scene_tree *tree, bool own, const struct ani
 	anim->start_ns = now_ns();
 	anim->dur_ms = s->dur_ms;
 	anim->fade_ms = s->fade_ms;
+	anim->fade_delay_ms = s->fade_delay_ms;
 	anim->curve = s->curve;
 	anim->fade_curve = s->fade_curve;
 	anim->sx0 = s->sx0; anim->sy0 = s->sy0; anim->sx1 = s->sx1; anim->sy1 = s->sy1;
@@ -784,8 +833,38 @@ struct geo_pending {
 	struct view *view;
 	struct wlr_box from;
 	int64_t at_ns;
+	struct wlr_scene_tree *snap;     /* 바뀌기 직전 모습 (한 장으로 평탄화, 꺼 둔 채) — 작아질 때 위에 얹어 사라지게 */
 };
 static struct wl_list geo_pendings = { &geo_pendings, &geo_pendings };
+static struct wlr_scene_tree *snapshot(struct wlr_scene_tree *src, struct wlr_scene_tree *force, bool at_root);
+static void flatten_copy(struct wlr_scene_tree *copy, float scale);
+
+static void
+geo_pending_free(struct geo_pending *p)
+{
+	if (p->snap) {
+		wlr_scene_node_destroy(&p->snap->node);
+	}
+	wl_list_remove(&p->link);
+	free(p);
+}
+
+static void
+geo_take_snap(struct geo_pending *p, struct view *view)
+{
+	if (p->snap) {
+		wlr_scene_node_destroy(&p->snap->node);
+		p->snap = NULL;
+	}
+	if (!view->scene_tree->node.enabled) {
+		return;
+	}
+	p->snap = snapshot(view->scene_tree, view->content_tree, false);
+	if (p->snap) {
+		flatten_copy(p->snap, view->output && view->output->wlr_output ? view->output->wlr_output->scale : 1.0f);
+		wlr_scene_node_set_enabled(&p->snap->node, false);
+	}
+}
 
 void
 sekai_anim_geometry_begin(struct view *view)
@@ -799,6 +878,7 @@ sekai_anim_geometry_begin(struct view *view)
 		if (p->view == view) {
 			p->from = view->current;
 			p->at_ns = now_ns();
+			geo_take_snap(p, view);
 			return;
 		}
 	}
@@ -807,6 +887,7 @@ sekai_anim_geometry_begin(struct view *view)
 	p->from = view->current;
 	p->at_ns = now_ns();
 	wl_list_insert(&geo_pendings, &p->link);
+	geo_take_snap(p, view);
 }
 
 void
@@ -819,26 +900,55 @@ sekai_anim_view_moved(struct view *view)
 		}
 		/* 0.5초 안에 크기가 실제로 바뀌었을 때만 (앱이 응답 않으면 버린다) */
 		if (now_ns() - p->at_ns > 500000000LL) {
-			wl_list_remove(&p->link);
-			free(p);
+			geo_pending_free(p);
 			return;
 		}
 		struct wlr_box to = view->current, from = p->from;
 		if (to.width == from.width && to.height == from.height) {
 			return;                  /* 아직 위치만 — 크기가 바뀌는 커밋을 기다린다 */
 		}
-		wl_list_remove(&p->link);
-		free(p);
+		struct wlr_scene_tree *snap = p->snap;
+		p->snap = NULL;
+		geo_pending_free(p);
 		/* 열기·복원 애니메이션이 도는 중이면(셸이 첫 창을 기억한 크기로 옮길 때 등) 끊지 않는다 — 진행 중인 애니메이션이
 		 *   새 위치·크기를 원래 값으로 받아 그대로 따라간다 */
 		if (to.width <= 0 || to.height <= 0 || running_for_tree(view->scene_tree)) {
+			if (snap) {
+				wlr_scene_node_destroy(&snap->node);
+			}
 			return;
 		}
 		/* 새 상자 기준 좌표에서 옛 상자로 보이게 (비율 = 옛/새, 이동 = 옛 위치 − 새 위치) 시작해 제자리로 */
-		struct anim_spec s = { 400, 1, &SEKAI_OUT, &SMOOTH,
+		/* 230ms — 윈도우처럼 빠르게 (사용자: "속도 자체도 좀 더 빠르게", 300ms 에서) */
+		struct anim_spec s = { 250, 1, &GEOMETRY, &SMOOTH,
 			(double)from.width / to.width, (double)from.height / to.height, 1.0, 1.0,
 			from.x - to.x, from.y - to.y, 0, 0, 1.0, 1.0, true };
-		start(view, view->scene_tree, false, &s, 0, 0, NULL);
+		struct anim *ga = start(view, view->scene_tree, false, &s, 0, 0, NULL);
+		if (ga) {
+			ga->hide_shadow = true;
+		}
+		/*
+		 * 작아질 때(최대화 → 창으로 등): 새 창 그림을 옛 큰 상자까지 늘리면 첫 순간 흐릿하게 확대된 창이 보였다 (프레임 40 —
+		 * 제목줄 글자가 커짐). 바뀌기 직전 모습을 위에 얹어 함께 새 상자로 바꾸면서 사라지게 — 밑의 새 창이 드러난다
+		 */
+		/*
+		 * 커질 때(최대화)도 — 크롬 등은 큰 크기의 첫 그림을 내용이 왼쪽 위에 옛 배치로 남은 채(나머지는 빈) 보내고 약
+		 * 150ms 뒤에야 제대로 다시 그린다 (반중력 창 프레임 111~119 → 120 에서 내용이 한꺼번에 바뀌어 "튀었다").
+		 * 작은 창의 옛 모습을 150ms 까지 덮어 그 덜 그린 그림을 가린다 (키운 그림이라 잠깐 흐릿한 편이 낫다)
+		 */
+		if (snap) {
+			wlr_scene_node_set_enabled(&snap->node, true);
+			wlr_scene_node_raise_to_top(&snap->node);
+			/*
+			 * 옛 모습은 처음 2/3 동안 불투명 — 같은 경로로 움직이는 밑의 새 창을 완전히 가려, 배치가 다른 두 그림
+			 * (사이드바 폭·글자 자리)이 겹쳐 글자가 두 겹으로 출렁이지 않게 (사용자 지적 "내용물이 튄다", 12-07 —
+			 * 크롬 프레임 117~123 에 "Welcome back" 이 두 군데). 윈도우 11 처럼 빠르게 움직이는 앞부분(50~150ms)에 넘어간다 — 느린 중간에 섞으면 두 겹이 보였고(sekai58), 끝에 바꾸면 배치가 바뀌며 "틱" 했다(sekai59). 150ms 는 크롬이 새 크기로 다 그리는 시간
+			 */
+			struct anim_spec cs = { 250, 100, &GEOMETRY, &SMOOTH,
+				1.0, 1.0, (double)to.width / from.width, (double)to.height / from.height,
+				0, 0, to.x - from.x, to.y - from.y, 1.0, 0.0, true, 50 };
+			start(NULL, snap, true, &cs, 0, 0, NULL);
+		}
 		return;
 	}
 }
@@ -894,6 +1004,10 @@ copy_tree(struct wlr_scene_tree *dst, struct wlr_scene_tree *src, struct wlr_sce
 			wlr_scene_buffer_set_opacity(c, b->opacity);
 			wlr_scene_buffer_set_filter_mode(c, b->filter_mode);
 			wlr_scene_buffer_set_corner_radii(c, b->corners);
+			/* CSD 창의 잘라 낼 상자도 — 안 옮기면 닫기·크기 애니메이션 복사본에 앱 그림자 여백이 어둡게 비쳤다 */
+			if (!wlr_box_empty(&b->sekai_clip)) {
+				wlr_scene_buffer_set_sekai_clip(c, &b->sekai_clip);
+			}
 			break;
 		}
 		case WLR_SCENE_NODE_RECT: {
@@ -1134,8 +1248,7 @@ sekai_anim_view_destroy(struct view *view)
 	struct geo_pending *p, *ptmp;
 	wl_list_for_each_safe(p, ptmp, &geo_pendings, link) {
 		if (p->view == view) {
-			wl_list_remove(&p->link);
-			free(p);
+			geo_pending_free(p);
 		}
 	}
 }

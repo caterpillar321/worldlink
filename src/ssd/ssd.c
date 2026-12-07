@@ -359,6 +359,12 @@ sekai_csd_shadow_update(struct view *view, bool show, int radius)
 	sekai_csd_shadow_apply(view, view == server.active_view, radius);
 }
 
+struct wlr_scene_tree *
+ssd_sekai_shadow_tree(struct view *view)
+{
+	return view && view->ssd ? view->ssd->shadow.tree : NULL;
+}
+
 void
 ssd_sekai_csd_shadow_set_active(struct view *view, bool active)
 {

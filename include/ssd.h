@@ -45,6 +45,7 @@ int ssd_get_corner_width(void);
 int ssd_sekai_bottom_radius(const struct ssd *ssd);
 void ssd_sekai_round_content(struct view *view);
 void ssd_sekai_csd_shadow_set_active(struct view *view, bool active);
+struct wlr_scene_tree *ssd_sekai_shadow_tree(struct view *view);
 void ssd_update_margin(struct ssd *ssd);
 void ssd_set_active(struct ssd *ssd, bool active);
 void ssd_update_title(struct ssd *ssd);
