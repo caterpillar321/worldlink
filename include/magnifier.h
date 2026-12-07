@@ -20,6 +20,8 @@ bool output_wants_magnification(struct output *output);
 void magnifier_draw(struct output *output, struct wlr_buffer *output_buffer,
 	struct wlr_box *damage);
 bool magnifier_is_enabled(void);
+/* SekaiOS: 배율을 직접 (1.0 이상) */
+void magnifier_set_absolute_scale(double scale);
 void magnifier_reset(void);
 
 #endif /* LABWC_MAGNIFIER_H */

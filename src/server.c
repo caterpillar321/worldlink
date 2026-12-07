@@ -65,6 +65,7 @@
 #include "idle.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "sekai-shell.h"
 #include "layers.h"
 #include "magnifier.h"
 #include "menu/menu.h"
@@ -801,6 +802,7 @@ server_init(void)
 
 	server.foreign_toplevel_manager =
 		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
+	sekai_shell_init(); /* SekaiOS */
 
 	server.foreign_toplevel_list =
 		wlr_ext_foreign_toplevel_list_v1_create(

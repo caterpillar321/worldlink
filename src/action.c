@@ -24,6 +24,7 @@
 #include "input/keyboard.h"
 #include "input/key-state.h"
 #include "labwc.h"
+#include "sekai-shell.h"
 #include "magnifier.h"
 #include "menu/menu.h"
 #include "output.h"
@@ -89,6 +90,7 @@ struct action_arg_list {
 	X(PREVIOUS_WINDOW_IMMEDIATE, "PreviousWindowImmediate") \
 	X(RECONFIGURE, "Reconfigure") \
 	X(SHOW_MENU, "ShowMenu") \
+	X(SEKAI_WINDOW_MENU, "SekaiWindowMenu") \
 	X(TOGGLE_MAXIMIZE, "ToggleMaximize") \
 	X(MAXIMIZE, "Maximize") \
 	X(UNMAXIMIZE, "UnMaximize") \
@@ -1586,6 +1588,13 @@ run_action(struct view *view, struct action *action,
 		break;
 	case ACTION_TYPE_TOGGLE_MAGNIFY:
 		magnifier_toggle();
+		break;
+	case ACTION_TYPE_SEKAI_WINDOW_MENU:
+		/* SekaiOS: 셸이 창 메뉴를 그린다 — 셸이 없으면 labwc 의 창 메뉴 */
+		if (view && !sekai_shell_window_menu(view, (int)server.seat.cursor->x,
+				(int)server.seat.cursor->y)) {
+			show_menu(view, ctx, "client-menu", true, NULL, NULL);
+		}
 		break;
 	case ACTION_TYPE_ZOOM_IN:
 		magnifier_set_scale(MAGNIFY_INCREASE);

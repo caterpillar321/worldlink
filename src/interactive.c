@@ -5,6 +5,7 @@
 #include "edges.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "sekai-shell.h"
 #include "output.h"
 #include "regions.h"
 #include "resize-indicator.h"
@@ -189,6 +190,11 @@ interactive_begin(struct view *view, enum input_mode mode, enum lab_edge edges)
 	if (rc.window_edge_strength) {
 		edges_calculate_visibility(view);
 	}
+
+	/* SekaiOS: 셸의 스냅 막대·자리 표시 */
+	if (mode == LAB_INPUT_STATE_MOVE) {
+		sekai_shell_drag_begin(view, (int)server.seat.cursor->x, (int)server.seat.cursor->y);
+	}
 }
 
 bool
@@ -326,7 +332,11 @@ interactive_finish(struct view *view)
 	}
 
 	if (server.input_mode == LAB_INPUT_STATE_MOVE) {
-		if (!snap_to_region(view)) {
+		/* SekaiOS: 셸이 있으면 놓을 자리는 셸이 정한다 (윈도우 11 스냅) */
+		if (sekai_shell_active()) {
+			sekai_shell_drag_end(view, (int)server.seat.cursor->x,
+				(int)server.seat.cursor->y, false);
+		} else if (!snap_to_region(view)) {
 			snap_to_edge(view);
 		}
 	}
@@ -349,6 +359,8 @@ interactive_cancel(struct view *view)
 	}
 
 	server.grabbed_view = NULL;
+	/* SekaiOS: finish 를 거치지 않은 취소(Esc·창 닫힘) — 이미 끝을 보냈으면 아무것도 안 한다 */
+	sekai_shell_drag_end(view, (int)server.seat.cursor->x, (int)server.seat.cursor->y, true);
 
 	/*
 	 * It's possible that grabbed_view was set but interactive_begin()

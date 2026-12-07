@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* SekaiOS: sekai-shell-unstable-v1 (src/sekai-shell.c) */
+#ifndef LABWC_SEKAI_SHELL_H
+#define LABWC_SEKAI_SHELL_H
+#include <stdbool.h>
+struct view;
+void sekai_shell_init(void);
+bool sekai_shell_active(void);
+void sekai_shell_view_mapped(struct view *view);
+void sekai_shell_view_unmapped(struct view *view);
+void sekai_shell_view_changed(struct view *view);
+void sekai_shell_drag_begin(struct view *view, int x, int y);
+void sekai_shell_drag_motion(int x, int y);
+void sekai_shell_drag_end(struct view *view, int x, int y, bool cancelled);
+/* 셸에 창 메뉴를 보냈으면 true (셸이 없으면 false — 합성기 메뉴로) */
+bool sekai_shell_window_menu(struct view *view, int x, int y);
+#endif

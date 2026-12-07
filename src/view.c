@@ -10,6 +10,7 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include "action.h"
 #include "sekai-anim.h"
+#include "sekai-shell.h"
 #include "buffer.h"
 #include "common/box.h"
 #include "common/list.h"
@@ -568,6 +569,7 @@ view_moved(struct view *view)
 	if (rc.resize_indicator && server.grabbed_view == view) {
 		resize_indicator_update(view);
 	}
+	sekai_shell_view_changed(view);   /* SekaiOS: 위치·크기 */
 }
 
 void
@@ -1599,6 +1601,7 @@ view_move_to_workspace(struct view *view, struct workspace *workspace)
 		view->workspace = workspace;
 		wlr_scene_node_reparent(&view->scene_tree->node,
 			workspace->view_trees[view->layer]);
+		sekai_shell_view_changed(view);   /* SekaiOS: 데스크톱 */
 	}
 }
 

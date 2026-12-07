@@ -2,6 +2,7 @@
 /* view-impl-common.c: common code for shell view->impl functions */
 #include "view-impl-common.h"
 #include "sekai-anim.h"
+#include "sekai-shell.h"
 #include "foreign-toplevel/foreign.h"
 #include "labwc.h"
 #include "view.h"
@@ -41,12 +42,14 @@ view_impl_map(struct view *view)
 
 	wlr_log(WLR_DEBUG, "[map] identifier=%s, title=%s",
 		view->app_id, view->title);
+	sekai_shell_view_mapped(view);   /* SekaiOS */
 }
 
 void
 view_impl_unmap(struct view *view)
 {
 	sekai_anim_close(view);  /* SekaiOS: 사라지기 전에 복사 */
+	sekai_shell_view_unmapped(view);
 	view_update_visibility(view);
 
 	/*

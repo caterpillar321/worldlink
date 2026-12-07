@@ -29,6 +29,7 @@
 #include "input/tablet.h"
 #include "input/touch.h"
 #include "labwc.h"
+#include "sekai-shell.h"
 #include "layers.h"
 #include "menu/menu.h"
 #include "output.h"
@@ -271,6 +272,7 @@ handle_request_set_primary_selection(struct wl_listener *listener, void *data)
 static void
 process_cursor_move(uint32_t time)
 {
+	sekai_shell_drag_motion((int)server.seat.cursor->x, (int)server.seat.cursor->y); /* SekaiOS */
 	struct view *view = server.grabbed_view;
 
 	int x = server.grab_box.x + (server.seat.cursor->x - server.grab_x);

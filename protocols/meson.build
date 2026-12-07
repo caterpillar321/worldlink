@@ -17,6 +17,7 @@ server_protocols = [
 	'wlr-layer-shell-unstable-v1.xml',
 	'wlr-output-power-management-unstable-v1.xml',
 	'ext-background-effect-v1.xml',
+	'sekai-shell-unstable-v1.xml',
 ]
 
 server_protos_src = []

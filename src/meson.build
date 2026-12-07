@@ -30,6 +30,7 @@ labwc_sources = files(
   'theme.c',
   'view.c',
   'sekai-anim.c',
+  'sekai-shell.c',
   'view-impl-common.c',
   'window-rules.c',
   'workspaces.c',

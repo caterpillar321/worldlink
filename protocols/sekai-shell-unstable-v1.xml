@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sekai_shell_unstable_v1">
+  <copyright>
+    Copyright © 2026 SekaiOS
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="SekaiOS desktop shell integration">
+    Privileged protocol between the SekaiOS shell (taskbar, snapping, window
+    menu, task view) and its compositor. It covers what the standard
+    protocols (wlr-foreign-toplevel-management, ext-workspace) do not:
+    window geometry and decorations, the desktop (workspace) a window is on,
+    always-on-top, exact placement, interactive move notifications for the
+    shell's snap layout UI, and the title bar context menu.
+
+    The global must only be offered to the trusted desktop shell (it is
+    hidden from sandboxed clients).
+
+    Coordinates are in the layout (global) coordinate space, in logical
+    pixels. Desktops (workspaces) are numbered from 1.
+  </description>
+
+  <interface name="sekai_shell_v1" version="1">
+    <description summary="shell integration manager">
+      On bind, a window event is sent for every mapped window, followed by
+      the window's initial state and a done event on each window.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <event name="window">
+      <description summary="a window was mapped">
+        Sent when a window is mapped (and for every existing window on bind).
+        The state events of the new object follow, then its done event.
+      </description>
+      <arg name="window" type="new_id" interface="sekai_window_v1"/>
+    </event>
+
+    <enum name="drag_kind">
+      <entry name="move" value="0" summary="the window is being moved by its title bar"/>
+    </enum>
+
+    <event name="drag_begin">
+      <description summary="interactive move started"/>
+      <arg name="window" type="object" interface="sekai_window_v1"/>
+      <arg name="x" type="int" summary="cursor x"/>
+      <arg name="y" type="int" summary="cursor y"/>
+    </event>
+
+    <event name="drag_motion">
+      <description summary="cursor moved during an interactive move"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+
+    <event name="drag_end">
+      <description summary="interactive move finished">
+        The button was released. cancelled is 1 when the move was aborted
+        (Escape, window closed), in which case the shell must not snap.
+      </description>
+      <arg name="window" type="object" interface="sekai_window_v1" allow-null="true"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="cancelled" type="uint"/>
+    </event>
+
+    <event name="window_menu">
+      <description summary="the user asked for the window menu">
+        Sent instead of showing a compositor menu (title bar right click,
+        Alt+Space). The shell shows its own menu at the given position.
+      </description>
+      <arg name="window" type="object" interface="sekai_window_v1"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+
+    <request name="set_magnifier">
+      <description summary="screen magnifier (accessibility)">
+        enabled 0 turns the magnifier off. scale is the zoom factor
+        (1.0 or more) used when enabled.
+      </description>
+      <arg name="enabled" type="uint"/>
+      <arg name="scale" type="fixed"/>
+    </request>
+  </interface>
+
+  <interface name="sekai_window_v1" version="1">
+    <description summary="a window, as seen by the shell">
+      State events are atomically applied by the done event.
+    </description>
+
+    <request name="destroy" type="destructor"/>
+
+    <event name="id">
+      <description summary="stable identifier">
+        Sent once. Unique for the compositor session.
+      </description>
+      <arg name="id" type="uint"/>
+    </event>
+    <event name="title">
+      <arg name="title" type="string"/>
+    </event>
+    <event name="app_id">
+      <arg name="app_id" type="string"/>
+    </event>
+    <event name="parent">
+      <description summary="the window this one belongs to (dialogs)">
+        id of the parent window, 0 for none.
+      </description>
+      <arg name="parent_id" type="uint"/>
+    </event>
+
+    <enum name="state" bitfield="true">
+      <entry name="maximized" value="1"/>
+      <entry name="minimized" value="2"/>
+      <entry name="activated" value="4"/>
+      <entry name="fullscreen" value="8"/>
+      <entry name="always_on_top" value="16"/>
+      <entry name="sticky" value="32" summary="shown on every desktop"/>
+      <entry name="tiled" value="64" summary="snapped to an edge or region by the compositor"/>
+    </enum>
+    <event name="state">
+      <arg name="state" type="uint" enum="state"/>
+    </event>
+
+    <event name="geometry">
+      <description summary="position and size of the window content">
+        The content area (without server-side decorations), followed by the
+        decoration extents around it. Extents are 0 for client-side
+        decorated windows.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="extent_top" type="int"/>
+      <arg name="extent_right" type="int"/>
+      <arg name="extent_bottom" type="int"/>
+      <arg name="extent_left" type="int"/>
+    </event>
+
+    <event name="desktop">
+      <description summary="the desktop the window is on (1-based)"/>
+      <arg name="desktop" type="uint"/>
+    </event>
+
+    <event name="done">
+      <description summary="all state for this update has been sent"/>
+    </event>
+
+    <event name="closed">
+      <description summary="the window is gone">
+        The object is inert after this; the client should destroy it.
+      </description>
+    </event>
+
+    <request name="activate">
+      <description summary="focus and raise (unminimizing if needed)"/>
+    </request>
+    <request name="close"/>
+    <request name="set_minimized">
+      <arg name="minimized" type="uint"/>
+    </request>
+    <request name="set_maximized">
+      <arg name="maximized" type="uint"/>
+    </request>
+    <request name="set_fullscreen">
+      <arg name="fullscreen" type="uint"/>
+    </request>
+    <request name="set_always_on_top">
+      <arg name="always_on_top" type="uint"/>
+    </request>
+    <request name="move_to_desktop">
+      <description summary="send the window to another desktop (1-based)"/>
+      <arg name="desktop" type="uint"/>
+    </request>
+    <request name="set_geometry">
+      <description summary="place the window content at an exact box">
+        Leaves maximized and tiled state first. Used by the shell's snap
+        layouts and window size memory.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+  </interface>
+</protocol>

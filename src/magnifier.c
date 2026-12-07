@@ -301,3 +301,14 @@ magnifier_is_enabled(void)
 {
 	return magnify_on;
 }
+
+/* SekaiOS: 접근성 설정이 배율을 직접 정한다 (sekai-shell set_magnifier) */
+void
+magnifier_set_absolute_scale(double scale)
+{
+	mag_scale = scale < 1.0 ? 1.0 : scale;
+	struct output *output = output_nearest_to_cursor();
+	if (output) {
+		wlr_output_schedule_frame(output->wlr_output);
+	}
+}
