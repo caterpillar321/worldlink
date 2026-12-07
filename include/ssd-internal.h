@@ -115,6 +115,8 @@ struct ssd {
 		struct ssd_border_subtree {
 			struct wlr_scene_tree *tree;
 			struct wlr_scene_rect *top, *bottom, *left, *right;
+			/* SekaiOS: 아래 둥근 귀퉁이 — 테두리 색 4분의 1 고리 그림 (각진 상태면 꺼 둔다) */
+			struct wlr_scene_buffer *corner_bl, *corner_br;
 		} subtrees[2]; /* indexed by enum ssd_active_state */
 	} border;
 

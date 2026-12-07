@@ -971,9 +971,12 @@ close_view_now(struct view *view)
 	if (!copy) {
 		return;
 	}
-	/* windowsOut (sekaiIn 300ms) popin 85% — 처음에 살짝 커졌다 줄어든다. 투명도는 fade (smooth 500ms) */
-	static const struct anim_spec s = { 300, 500, &SEKAI_IN, &SMOOTH,
-		1.0, 1.0, 0.85, 0.85, 0, 0, 0, 0, 1.0, 0.0 };
+	/*
+	 * 윈도우 11 처럼 짧게 — 줄이기 200ms 와 흐려지기 180ms 가 같이 끝난다. (예전엔 흐려지기가 500ms 라 다 줄어든
+	 * 뒤에도 반투명한 창이 0.2초 남아 잔상처럼 보였다 — 사용자 지적, 2026-12-06)
+	 */
+	static const struct anim_spec s = { 200, 180, &SEKAI_IN, &SMOOTH,
+		1.0, 1.0, 0.9, 0.9, 0, 0, 0, 0, 1.0, 0.0 };
 	start(NULL, copy, true, &s, view->current.width / 2.0, view->current.height / 2.0, NULL);
 }
 
