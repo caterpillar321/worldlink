@@ -21,6 +21,7 @@
 #include "node.h"
 #include "output.h"
 #include "view.h"
+#include "ssd.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
 #include "workspaces.h"
@@ -304,6 +305,7 @@ handle_commit(struct wl_listener *listener, void *data)
 		view_impl_apply_geometry(view, state->width, state->height);
 		view_moved(view);
 	}
+	ssd_sekai_round_content(view);   /* SekaiOS: 아래 둥근 모서리 */
 }
 
 static void

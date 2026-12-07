@@ -534,6 +534,7 @@ theme_builtin(struct theme *theme)
 	theme->border_width = 1;
 	theme->window_titlebar_padding_height = 0;
 	theme->window_titlebar_padding_width = 0;
+	theme->sekai_label_padding_left = 0;
 
 	parse_hexstr("#aaaaaa", theme->window[SSD_ACTIVE].border_color);
 	parse_hexstr("#aaaaaa", theme->window[SSD_INACTIVE].border_color);
@@ -698,6 +699,10 @@ entry(struct theme *theme, const char *key, const char *value)
 	if (match_glob(key, "window.titlebar.padding.width")) {
 		theme->window_titlebar_padding_width = get_int_if_positive(
 			value, "window.titlebar.padding.width");
+	}
+	if (match_glob(key, "window.label.padding.left")) {
+		theme->sekai_label_padding_left = get_int_if_positive(
+			value, "window.label.padding.left");
 	}
 	if (match_glob(key, "window.titlebar.padding.height")) {
 		theme->window_titlebar_padding_height = get_int_if_positive(
@@ -1502,7 +1507,7 @@ shadow_edge_gradient(struct lab_data_buffer *buffer,
  */
 static void
 shadow_corner_gradient(struct lab_data_buffer *buffer, int visible_size,
-	int total_size, int titlebar_height, float start_color[4])
+	int total_size, int titlebar_height, int radius, float start_color[4])
 {
 	if (!buffer) {
 		/* This type of shadow is disabled, do nothing */
@@ -1541,6 +1546,17 @@ shadow_corner_gradient(struct lab_data_buffer *buffer, int visible_size,
 			 */
 			bool in1 = x < inset && y < inset - titlebar_height;
 			bool in2 = x < inset - titlebar_height && y < inset;
+			/*
+			 * SekaiOS: 아래 모서리도 둥글다 — 깎여 나간 귀퉁이는 창 밖이라 그림자를 남긴다
+			 * (지우면 귀퉁이에 그림자 빈 틈이 보인다)
+			 */
+			if ((in1 || in2) && radius > 0) {
+				double c = inset - radius;
+				double dx = x + 0.5 - c, dy = y + 0.5 - c;
+				if (dx > 0 && dy > 0 && dx * dx + dy * dy > (double)radius * radius) {
+					in1 = in2 = false;
+				}
+			}
 			if (in1 || in2) {
 				alpha = 0.0;
 			}
@@ -1588,9 +1604,9 @@ create_shadow(struct theme *theme, enum ssd_active_state active)
 		total_size, theme->window[active].shadow_color);
 	shadow_corner_gradient(theme->window[active].shadow_corner_top,
 		visible_size, total_size,
-		theme->titlebar_height, theme->window[active].shadow_color);
+		theme->titlebar_height, 0, theme->window[active].shadow_color);
 	shadow_corner_gradient(theme->window[active].shadow_corner_bottom,
-		visible_size, total_size, 0,
+		visible_size, total_size, 0, rc.corner_radius,
 		theme->window[active].shadow_color);
 }
 

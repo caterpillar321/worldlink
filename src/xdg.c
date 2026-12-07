@@ -23,6 +23,7 @@
 #include "output.h"
 #include "snap-constraints.h"
 #include "view.h"
+#include "ssd.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
 #include "workspaces.h"
@@ -360,6 +361,8 @@ handle_commit(struct wl_listener *listener, void *data)
 			toplevel->scheduled.height = view->current.height;
 		}
 	}
+	/* SekaiOS: 새로 생긴 하위 표면(파이어폭스 등)도 아래 모서리를 깎는다 — 같은 값이면 SceneFX 가 건너뛴다 */
+	ssd_sekai_round_content(view);
 }
 
 static int

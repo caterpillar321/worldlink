@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <scenefx/types/wlr_scene.h>
+#include <scenefx/types/fx/clipped_region.h>
 #include "common/macros.h"
 #include "common/scene-helpers.h"
 #include "config/rcxml.h"
@@ -129,9 +130,41 @@ ssd_border_update(struct ssd *ssd)
 		? 0
 		: theme->border_width + corner_width;
 
+	/*
+	 * SekaiOS: 아래쪽 둥근 모서리 — 아래 테두리를 "바깥 둥근 사각형 − 안쪽 둥근 상자"(SceneFX clipped_region)로
+	 * 그려 U 자로 돌리고, 옆 테두리는 그 조각 위에서 멈춘다. 각진 상태면 원래대로
+	 */
+	int bw = theme->border_width;
+	int round = ssd_sekai_bottom_radius(ssd);
+	if (round <= bw || height + bw - round < 0) {
+		round = 0;
+	}
+	int lift = round ? round - bw : 0;
+
 	enum ssd_active_state active;
 	FOR_EACH_ACTIVE_STATE(active) {
 		struct ssd_border_subtree *subtree = &ssd->border.subtrees[active];
+
+		if (round) {
+			wlr_scene_rect_set_size(subtree->left, bw, MAX(side_height - lift, 0));
+			wlr_scene_node_set_position(&subtree->left->node, 0, side_y);
+			wlr_scene_rect_set_size(subtree->right, bw, MAX(side_height - lift, 0));
+			wlr_scene_node_set_position(&subtree->right->node, bw + width, side_y);
+			wlr_scene_rect_set_size(subtree->bottom, full_width, round);
+			wlr_scene_node_set_position(&subtree->bottom->node, 0, height + bw - round);
+			wlr_scene_rect_set_corner_radii(subtree->bottom, (struct fx_corner_radii){
+				.bottom_left = round, .bottom_right = round });
+			wlr_scene_rect_set_clipped_region(subtree->bottom, (struct clipped_region){
+				.area = { .x = bw, .y = 0, .width = width, .height = lift },
+				.corners = { .bottom_left = lift, .bottom_right = lift },
+			});
+			wlr_scene_rect_set_size(subtree->top, top_width, bw);
+			wlr_scene_node_set_position(&subtree->top->node,
+				top_x, -(ssd->titlebar.height + bw));
+			continue;
+		}
+		wlr_scene_rect_set_corner_radii(subtree->bottom, (struct fx_corner_radii){0});
+		wlr_scene_rect_set_clipped_region(subtree->bottom, clipped_region_get_default());
 
 		wlr_scene_rect_set_size(subtree->left,
 			theme->border_width, side_height);

@@ -420,10 +420,16 @@ get_title_offsets(struct ssd *ssd, int *offset_left, int *offset_right)
 	*offset_right = padding_width;
 
 	struct ssd_button *button;
+	bool sekai_any_left = false;
 	wl_list_for_each(button, &subtree->buttons_left, link) {
 		if (button->node->enabled) {
 			*offset_left += button_width + button_spacing;
+			sekai_any_left = true;
 		}
+	}
+	if (!sekai_any_left) {
+		/* SekaiOS: 왼쪽 단추(아이콘)가 없으면 제목 글자를 창 끝에서 띄운다 (오른쪽 단추는 끝에 붙인 채로) */
+		*offset_left += rc.theme->sekai_label_padding_left;
 	}
 	wl_list_for_each(button, &subtree->buttons_right, link) {
 		if (button->node->enabled) {

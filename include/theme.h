@@ -66,6 +66,7 @@ struct theme {
 	 * buttons on the left/right/top
 	 */
 	int window_titlebar_padding_width;
+	int sekai_label_padding_left;   /* SekaiOS: window.label.padding.left — 왼쪽 단추가 없을 때 제목 글자 앞 여백 */
 	int window_titlebar_padding_height;
 
 	int titlebar_height;

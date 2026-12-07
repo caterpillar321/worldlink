@@ -201,6 +201,81 @@ ssd_get_corner_width(void)
 	return MAX(rc.corner_radius, 5);
 }
 
+int
+ssd_sekai_bottom_radius(const struct ssd *ssd)
+{
+	/* SekaiOS: 제목줄이 있는 떠 있는 창만 — 각진 상태·최대화·전체 화면·말아 올림·제목줄 없음이면 각지게 */
+	if (!ssd || ssd->state.was_squared || ssd->titlebar.height <= 0) {
+		return 0;
+	}
+	struct view *view = ssd->view;
+	if (view->maximized == VIEW_AXIS_BOTH || view->fullscreen || view->shaded) {
+		return 0;
+	}
+	return MAX(rc.corner_radius, 0);
+}
+
+struct sekai_round_ctx {
+	int width, height, radius;
+	int origin_x, origin_y;    /* content_tree 자기 위치 — 열고 닫는 애니메이션이 옮긴다, 빼고 잰다 */
+};
+
+static bool
+sekai_near(int a, int b)
+{
+	return a - b <= 1 && b - a <= 1;
+}
+
+static void
+sekai_round_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
+{
+	struct sekai_round_ctx *ctx = data;
+	sx -= ctx->origin_x;
+	sy -= ctx->origin_y;
+	int bw = buffer->dst_width, bh = buffer->dst_height;
+	if ((bw <= 0 || bh <= 0) && buffer->buffer) {
+		bw = buffer->buffer->width;
+		bh = buffer->buffer->height;
+	}
+	/*
+	 * 창의 아래 귀퉁이에 꼭 맞게 닿은 버퍼만 깎는다 (본 표면, 파이어폭스처럼 내용을 하위 표면에 그리는 앱의 그 표면).
+	 * 그림자 여백이 있는 표면(창 가장자리를 넘는 버퍼)이나 안쪽의 하위 표면은 그대로
+	 */
+	struct fx_corner_radii radii = {0};
+	if (ctx->radius > 0 && sekai_near(sy + bh, ctx->height)) {
+		if (sekai_near(sx, 0)) {
+			radii.bottom_left = ctx->radius;
+		}
+		if (sekai_near(sx + bw, ctx->width)) {
+			radii.bottom_right = ctx->radius;
+		}
+	}
+	wlr_scene_buffer_set_corner_radii(buffer, radii);   /* 같은 값이면 SceneFX 가 건너뛴다 */
+}
+
+void
+ssd_sekai_round_content(struct view *view)
+{
+	if (!view || !view->content_tree) {
+		return;
+	}
+	/* 내용은 테두리 안쪽 — 바깥 반지름에서 테두리 두께를 뺀다. SSD 가 없는 창(CSD)은 0 으로 되돌리기만 */
+	int radius = view->ssd ? ssd_sekai_bottom_radius(view->ssd) - rc.theme->border_width : 0;
+	struct sekai_round_ctx ctx = {
+		.width = view->current.width,
+		.height = view->current.height,
+		.radius = MAX(radius, 0),
+		.origin_x = view->content_tree->node.x,
+		.origin_y = view->content_tree->node.y,
+	};
+	/*
+	 * 좌표는 content_tree 기준 — 앱의 여백 보정(xdg geometry)은 wlroots 가 그 안쪽 노드에서 하므로 view->current 상자
+	 * (0,0,w,h)와 같은 기준이다. content_tree 자기 위치는 창 여는 애니메이션이 옮겨 두는 값이라 뺀다
+	 * (안 빼면 애니메이션 중에 불린 깎기가 다 어긋나고, 끝난 뒤엔 앱이 다시 그리기 전까지 안 불린다)
+	 */
+	wlr_scene_node_for_each_buffer(&view->content_tree->node, sekai_round_buffer, &ctx);
+}
+
 void
 ssd_update_margin(struct ssd *ssd)
 {
@@ -252,6 +327,7 @@ ssd_update_geometry(struct ssd *ssd)
 		ssd_titlebar_update(ssd);
 		ssd_border_update(ssd);
 		ssd_shadow_update(ssd);
+		ssd_sekai_round_content(view);
 	}
 
 	if (update_extents) {

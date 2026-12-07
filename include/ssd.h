@@ -41,6 +41,9 @@ struct wlr_scene_node;
 struct ssd *ssd_create(struct view *view, bool active);
 struct border ssd_get_margin(const struct ssd *ssd);
 int ssd_get_corner_width(void);
+/* SekaiOS: 아래쪽 모서리도 둥글게 (윈도우 11 · WorldLink 처럼) — 각진 상태(최대화·타일·말기)면 0 */
+int ssd_sekai_bottom_radius(const struct ssd *ssd);
+void ssd_sekai_round_content(struct view *view);
 void ssd_update_margin(struct ssd *ssd);
 void ssd_set_active(struct ssd *ssd, bool active);
 void ssd_update_title(struct ssd *ssd);
