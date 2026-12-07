@@ -121,6 +121,7 @@ reload_config_and_theme(void)
 	menu_reconfigure();
 	seat_reconfigure();
 	background_effect_reconfigure();
+	layers_sekai_reconfigure();   /* SekaiOS */
 	regions_reconfigure();
 	resize_indicator_reconfigure();
 	kde_server_decoration_update_default();

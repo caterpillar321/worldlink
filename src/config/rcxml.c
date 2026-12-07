@@ -360,6 +360,46 @@ fill_window_rules(xmlNode *node)
 	}
 }
 
+/* SekaiOS: <layerRules> */
+static void
+fill_sekai_layer_rule(xmlNode *node)
+{
+	struct sekai_layer_rule *rule = znew(*rule);
+	wl_list_append(&rc.sekai_layer_rules, &rule->link);
+	xmlNode *child;
+	char *key, *content;
+	LAB_XML_FOR_EACH(node, child, key, content) {
+		if (!strcasecmp(key, "namespace")) {
+			xstrdup_replace(rule->namespace, content);
+		} else if (!strcasecmp(key, "blur")) {
+			set_bool(content, &rule->blur);
+		}
+	}
+}
+
+static void
+fill_sekai_layer_rules(xmlNode *node)
+{
+	xmlNode *child;
+	char *key, *content;
+	LAB_XML_FOR_EACH(node, child, key, content) {
+		if (!strcasecmp(key, "layerRule")) {
+			fill_sekai_layer_rule(child);
+		}
+	}
+}
+
+static void
+clear_sekai_layer_rules(void)
+{
+	struct sekai_layer_rule *rule, *tmp;
+	wl_list_for_each_safe(rule, tmp, &rc.sekai_layer_rules, link) {
+		wl_list_remove(&rule->link);
+		zfree(rule->namespace);
+		zfree(rule);
+	}
+}
+
 static void
 clear_window_switcher_fields(void)
 {
@@ -1157,6 +1197,8 @@ entry(xmlNode *node, char *nodename, char *content)
 		fill_window_switcher_fields(node);
 	} else if (!strcasecmp(nodename, "windowRules")) {
 		fill_window_rules(node);
+	} else if (!strcasecmp(nodename, "layerRules")) {
+		fill_sekai_layer_rules(node);   /* SekaiOS */
 	} else if (!strcasecmp(nodename, "font.theme")) {
 		fill_font(node);
 	} else if (!strcasecmp(nodename, "map.tablet")) {
@@ -1577,6 +1619,7 @@ rcxml_init(void)
 		wl_list_init(&rc.regions);
 		wl_list_init(&rc.window_switcher.osd.fields);
 		wl_list_init(&rc.window_rules);
+		wl_list_init(&rc.sekai_layer_rules);
 		wl_list_init(&rc.touch_configs);
 	}
 	has_run = true;
@@ -2164,6 +2207,7 @@ rcxml_finish(void)
 	zfree(rc.window_switcher.osd.thumbnail_label_format);
 
 	clear_title_layout();
+	clear_sekai_layer_rules();   /* SekaiOS */
 
 	struct usable_area_override *area, *area_tmp;
 	wl_list_for_each_safe(area, area_tmp, &rc.usable_area_overrides, link) {

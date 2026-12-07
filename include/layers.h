@@ -26,6 +26,7 @@ struct lab_layer_surface {
 
 	/* SekaiOS: 셸 화면 흐림 (SEKAI_LAYER_BLUR 이름 목록) */
 	struct wlr_scene_blur *sekai_blur;
+	struct wl_list sekai_link; /* 모든 레이어 화면 — 설정을 다시 읽을 때 흐림을 다시 정하려고 */
 };
 
 struct lab_layer_popup {
@@ -48,5 +49,8 @@ void layers_finish(void);
 void layers_arrange(struct output *output);
 void layer_try_set_focus(struct seat *seat,
 	struct wlr_layer_surface_v1 *layer_surface);
+
+/* SekaiOS: rc.xml <layerRules> 를 다시 읽은 뒤 떠 있는 레이어 화면의 흐림을 다시 정한다 */
+void layers_sekai_reconfigure(void);
 
 #endif /* LABWC_LAYERS_H */

@@ -68,6 +68,13 @@ struct workspace_config {
 	char *name;
 };
 
+/* SekaiOS: <layerRules><layerRule namespace="sekai-*" blur="yes" /></layerRules> */
+struct sekai_layer_rule {
+	struct wl_list link;
+	char *namespace;        /* fnmatch 패턴 */
+	bool blur;
+};
+
 struct rcxml {
 	/* from command line */
 	char *config_dir;
@@ -226,6 +233,8 @@ struct rcxml {
 	} window_switcher;
 
 	struct wl_list window_rules; /* struct window_rule.link */
+	/* SekaiOS: <layerRules> — 레이어 화면(셸) 이름별 흐림 */
+	struct wl_list sekai_layer_rules; /* struct sekai_layer_rule.link */
 
 	/* Menu */
 	unsigned int menu_ignore_button_release_period;
