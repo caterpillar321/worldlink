@@ -37,8 +37,8 @@
 #include <xcb/xcb_icccm.h>
 #endif
 
-#define SEKAI_SHELL_VERSION 7   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
-                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size · 7: a11y */
+#define SEKAI_SHELL_VERSION 8   /* 2: sekai_window_v1.pid · 3: gesture · 4: query_layers · 5: query_cursor
+                                   6: warp_cursor · set_magnifier_focus · urgent · fixed_size · 7: a11y · 8: set_app_size */
 
 struct shell_client {
 	struct wl_resource *resource;
@@ -615,6 +615,62 @@ m_set_magnifier_focus(struct wl_client *c, struct wl_resource *resource, uint32_
 	magnifier_set_focus(!!enabled, x, y);
 }
 
+/* 8판: 앱의 첫 창 크기 (셸이 기억한 것) — xdg.c 의 첫 configure 가 쓴다 */
+struct app_size {
+	struct wl_list link;
+	char *app_id;
+	int width, height;
+};
+static struct wl_list app_sizes = { &app_sizes, &app_sizes };
+
+static void
+m_set_app_size(struct wl_client *c, struct wl_resource *resource, const char *app_id,
+		int32_t width, int32_t height)
+{
+	if (!app_id || !*app_id) {
+		return;
+	}
+	struct app_size *a, *found = NULL;
+	wl_list_for_each(a, &app_sizes, link) {
+		if (!strcmp(a->app_id, app_id)) {
+			found = a;
+			break;
+		}
+	}
+	if (width <= 0 || height <= 0) {
+		if (found) {
+			wl_list_remove(&found->link);
+			free(found->app_id);
+			free(found);
+		}
+		return;
+	}
+	if (!found) {
+		found = znew(*found);
+		found->app_id = xstrdup(app_id);
+		wl_list_insert(&app_sizes, &found->link);
+	}
+	found->width = width;
+	found->height = height;
+}
+
+bool
+sekai_shell_app_size(const char *app_id, int *width, int *height)
+{
+	if (!app_id) {
+		return false;
+	}
+	struct app_size *a;
+	wl_list_for_each(a, &app_sizes, link) {
+		if (!strcmp(a->app_id, app_id)) {
+			*width = a->width;
+			*height = a->height;
+			return true;
+		}
+	}
+	return false;
+}
+
 static const struct sekai_shell_v1_interface shell_impl = {
 	.destroy = m_destroy,
 	.set_magnifier = m_set_magnifier,
@@ -622,6 +678,7 @@ static const struct sekai_shell_v1_interface shell_impl = {
 	.query_cursor = m_query_cursor,
 	.warp_cursor = m_warp_cursor,
 	.set_magnifier_focus = m_set_magnifier_focus,
+	.set_app_size = m_set_app_size,
 };
 
 static void

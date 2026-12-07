@@ -25,6 +25,7 @@
 #include "view.h"
 #include "ssd.h"
 #include "sekai-shell.h"
+#include "theme.h"
 #include "view-impl-common.h"
 #include "window-rules.h"
 #include "workspaces.h"
@@ -125,6 +126,50 @@ set_fullscreen_from_request(struct view *view,
 	view_set_fullscreen(view, requested->fullscreen);
 }
 
+/*
+ * SekaiOS: 앱의 첫 창은 셸이 기억한 크기로 처음부터 연다 (규약 8판 set_app_size). 예전에는 앱이 제 기본 크기로 뜬 뒤
+ * 셸이 약 80ms 뒤에 기억한 크기로 가운데에 옮겨, 열기 애니메이션이 처음 자리(위쪽)에서 시작했다가 튀었다
+ * (P5405 설정 창). 첫 configure 에 크기를 실어 보내고 처음 자리를 쓸 수 있는 영역 가운데로 정하면 한 번에 제자리로 뜬다
+ */
+static void set_pending_configure_serial(struct view *view, uint32_t serial);
+
+static bool
+sekai_first_of_app(struct view *view)
+{
+	struct view *v;
+	wl_list_for_each(v, &server.views, link) {
+		if (v != view && v->mapped && v->app_id && !strcmp(v->app_id, view->app_id)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void
+sekai_initial_app_size(struct view *view, struct wlr_xdg_toplevel *toplevel, struct view *parent)
+{
+	int w, h;
+	if (parent || toplevel->requested.fullscreen || toplevel->requested.maximized
+			|| !view->app_id || !*view->app_id || !output_is_usable(view->output)
+			|| !sekai_shell_app_size(view->app_id, &w, &h) || !sekai_first_of_app(view)) {
+		return;
+	}
+	/* 셸이 보는 크기는 내용 + 서버가 그리는 제목줄 — 앱에게는 내용 크기를 */
+	int bar = view_wants_decorations(view) ? rc.theme->titlebar_height : 0;
+	int bw = view_wants_decorations(view) ? rc.theme->border_width : 0;
+	struct wlr_box usable = output_usable_area_in_layout_coords(view->output);
+	w = MIN(w, usable.width - 2 * bw);
+	h = MIN(h - bar, usable.height - bar - 2 * bw);
+	if (w < 100 || h < 50) {
+		return;
+	}
+	uint32_t serial = wlr_xdg_toplevel_set_size(toplevel, w, h);
+	if (serial > 0) {
+		set_pending_configure_serial(view, serial);
+	}
+	view->sekai_app_sized = true;
+}
+
 /* Called from map/commit handler and updates view->pending.x/y directly */
 static void
 set_initial_position(struct view *view)
@@ -144,6 +189,11 @@ set_initial_position(struct view *view)
 		if (parent) {
 			/* Center relative to parent view */
 			view_compute_centered_position(view, &parent->pending,
+				view->pending.width, view->pending.height,
+				&view->pending.x, &view->pending.y);
+		} else if (view->sekai_app_sized) {
+			/* SekaiOS: 셸이 기억한 크기로 연 첫 창 — 셸처럼 쓸 수 있는 영역 가운데 */
+			view_compute_centered_position(view, NULL,
 				view->pending.width, view->pending.height,
 				&view->pending.x, &view->pending.y);
 		} else {
@@ -260,6 +310,7 @@ handle_commit(struct wl_listener *listener, void *data)
 		if (toplevel->requested.maximized) {
 			view_maximize(view, VIEW_AXIS_BOTH);
 		}
+		sekai_initial_app_size(view, toplevel, parent);
 		return;
 	}
 

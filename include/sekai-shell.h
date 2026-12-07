@@ -24,4 +24,6 @@ bool sekai_shell_wants_gestures(void);
 bool sekai_shell_gesture(const char *kind, uint32_t fingers, const char *direction);
 /* 7판: 접근성 알림 (고정 키 상태·Shift 다섯 번·오른쪽 Shift 8초) */
 void sekai_shell_a11y(const char *name, const char *arg);
+/* 8판: 셸이 기억한 앱의 첫 창 크기 (내용 + 서버 제목줄, 테두리 빼고) — 없으면 false */
+bool sekai_shell_app_size(const char *app_id, int *width, int *height);
 #endif

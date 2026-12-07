@@ -38,7 +38,7 @@
     pixels. Desktops (workspaces) are numbered from 1.
   </description>
 
-  <interface name="sekai_shell_v1" version="7">
+  <interface name="sekai_shell_v1" version="8">
     <description summary="shell integration manager">
       On bind, a window event is sent for every mapped window, followed by
       the window's initial state and a done event on each window.
@@ -201,9 +201,23 @@
       <arg name="enabled" type="uint"/>
       <arg name="scale" type="fixed"/>
     </request>
+
+    <request name="set_app_size" since="8">
+      <description summary="the size the first window of an app opens at">
+        The shell remembers the size of each app's last main window. When the first window of
+        app_id (no parent, not asking to be maximized or fullscreen) is created, the compositor
+        asks it for this size in the initial configure and centers it in the usable area before
+        it is shown, so it never appears at another size or place first. width and height are
+        the window's box as the shell sees it: the content plus a server-side title bar, if
+        any, without borders. 0 0 forgets the app.
+      </description>
+      <arg name="app_id" type="string"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
   </interface>
 
-  <interface name="sekai_window_v1" version="7">
+  <interface name="sekai_window_v1" version="8">
     <description summary="a window, as seen by the shell">
       State events are atomically applied by the done event.
     </description>

@@ -188,6 +188,7 @@ struct view {
 	struct wlr_scene_tree *sekai_csd_ring_tree;
 	struct wlr_scene_rect *sekai_csd_ring[2];
 	/* SekaiOS: 앱이 제목줄을 그리는 창의 그림자 (SceneFX 상자 그림자, 창 아래 층) */
+	bool sekai_app_sized;   /* SekaiOS: 첫 configure 를 셸이 기억한 크기로 보냈다 — 처음 자리는 가운데 (xdg.c) */
 	struct wlr_scene_tree *sekai_csd_shadow_tree;
 	struct wlr_scene_shadow *sekai_csd_shadow;
 	int sekai_csd_shadow_radius;
