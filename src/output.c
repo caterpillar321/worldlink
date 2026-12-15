@@ -33,6 +33,7 @@
 #include "common/string-helpers.h"
 #include "config/rcxml.h"
 #include "labwc.h"
+#include "input/cursor.h"
 #include "sekai-anim.h"
 #include "sekai-shell.h"
 #include "layers.h"
@@ -843,6 +844,24 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 	bool success = true;
 	server.pending_output_layout_change++;
 
+	/*
+	 * SekaiOS: 커서를 제 출력의 같은 자리에 — 화면 설정(회전·배율·해상도·자리)을 바꾸면 커서는 전체 좌표 그대로라
+	 * 출력이 옮겨 가거나 돌면 다른 곳으로 튀었다. 설정 앱이 뒤늦게 되돌리면 한 번 튀었다 돌아와 더 이상했다
+	 * (메인 PC, 2026-12-15). 윈도우처럼 배치를 바꾸는 이 자리에서 함께 옮긴다
+	 */
+	struct wlr_cursor *sekai_cur = server.seat.cursor;
+	struct wlr_output *sekai_cur_out = wlr_output_layout_output_at(
+		server.output_layout, sekai_cur->x, sekai_cur->y);
+	double sekai_rx = 0.5, sekai_ry = 0.5;
+	if (sekai_cur_out) {
+		struct wlr_box ob = {0};
+		wlr_output_layout_get_box(server.output_layout, sekai_cur_out, &ob);
+		if (ob.width > 0 && ob.height > 0) {
+			sekai_rx = (sekai_cur->x - ob.x) / ob.width;
+			sekai_ry = (sekai_cur->y - ob.y) / ob.height;
+		}
+	}
+
 	struct wlr_output_configuration_head_v1 *head;
 	wl_list_for_each(head, &config->heads, link) {
 		struct wlr_output *o = head->state.output;
@@ -948,6 +967,19 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 
 	server.pending_output_layout_change--;
 	do_output_layout_change();
+
+	if (sekai_cur_out && wlr_output_layout_get(server.output_layout, sekai_cur_out)) {
+		struct wlr_box nb = {0};
+		wlr_output_layout_get_box(server.output_layout, sekai_cur_out, &nb);
+		if (nb.width > 0 && nb.height > 0) {
+			double nx = nb.x + sekai_rx * nb.width;
+			double ny = nb.y + sekai_ry * nb.height;
+			if (nx != sekai_cur->x || ny != sekai_cur->y) {
+				wlr_cursor_warp(sekai_cur, NULL, nx, ny);
+				cursor_update_focus();
+			}
+		}
+	}
 	return success;
 }
 
