@@ -937,17 +937,17 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 				add_output_to_layout(output);
 			}
 
-			struct wlr_box pos = {0};
-			wlr_output_layout_get_box(server.output_layout, o, &pos);
-			if (pos.x != head->state.x || pos.y != head->state.y) {
-				/*
-				 * This overrides the automatic layout
-				 *
-				 * wlr_output_layout_add() in fact means _move()
-				 */
-				wlr_output_layout_add(server.output_layout, o,
-					head->state.x, head->state.y);
-			}
+			/*
+			 * This overrides the automatic layout
+			 *
+			 * wlr_output_layout_add() in fact means _move()
+			 *
+			 * SekaiOS: 위치가 지금과 같아도 늘 부른다 — 그래야 자동 배치에서 고정 위치가 된다. 예전엔 다를 때만 불러,
+			 * 로그인 직후 자동 배치로 마침 (0,0)에 있던 세로 모니터가 자동인 채 남고, 같은 설정 안에서 다른 모니터를
+			 * 고정하자 wlroots 가 그것을 고정된 출력의 오른쪽 끝으로 다시 붙였다 (메인 PC 2026-12-15, 위치 감시로 확인)
+			 */
+			wlr_output_layout_add(server.output_layout, o,
+				head->state.x, head->state.y);
 		} else if (was_in_layout) {
 			regions_evacuate_output(output);
 
