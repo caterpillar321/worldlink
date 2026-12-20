@@ -35,6 +35,7 @@ handle_request_configure(struct wl_listener *listener, void *data)
 	if (unmanaged->node) {
 		wlr_scene_node_set_position(unmanaged->node, ev->x, ev->y);
 		cursor_update_focus();
+		desktop_update_top_layer_visibility();
 	}
 }
 
@@ -47,6 +48,7 @@ handle_set_geometry(struct wl_listener *listener, void *data)
 	if (unmanaged->node) {
 		wlr_scene_node_set_position(unmanaged->node, xsurface->x, xsurface->y);
 		cursor_update_focus();
+		desktop_update_top_layer_visibility();
 	}
 }
 
@@ -75,6 +77,7 @@ handle_map(struct wl_listener *listener, void *data)
 
 	wlr_scene_node_set_position(unmanaged->node, xsurface->x, xsurface->y);
 	cursor_update_focus();
+	desktop_update_top_layer_visibility();
 }
 
 static void
@@ -139,6 +142,7 @@ handle_unmap(struct wl_listener *listener, void *data)
 	unmanaged->node = NULL;
 
 	cursor_update_focus();
+	desktop_update_top_layer_visibility();
 
 	if (seat->wlr_seat->keyboard_state.focused_surface == xsurface->surface) {
 		focus_next_surface(xsurface);

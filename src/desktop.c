@@ -22,6 +22,7 @@
 
 #if HAVE_XWAYLAND
 #include <wlr/xwayland.h>
+#include "xwayland.h"
 #endif
 
 void
@@ -285,6 +286,43 @@ desktop_update_top_layer_visibility(void)
 		}
 		outputs_covered |= view->outputs;
 	}
+
+#if HAVE_XWAYLAND
+	/*
+	 * SekaiOS: legacy X11 fullscreen. Old games and engines (pre-EWMH,
+	 * SDL 1.2, Unigine Heaven ...) go fullscreen with an override-redirect
+	 * window the size of the monitor instead of _NET_WM_STATE_FULLSCREEN.
+	 * Unmanaged surfaces sit below the top layer, so the panel stayed on
+	 * top of the game and the output could never be scanned out directly.
+	 * Treat an unmanaged surface that covers a whole output like a
+	 * fullscreen view: hide that output's top layer (Mutter/KWin and
+	 * Windows do the same for monitor-sized borderless windows).
+	 */
+	struct xwayland_unmanaged *u;
+	wl_list_for_each(u, &server.unmanaged_surfaces, link) {
+		struct wlr_xwayland_surface *xs = u->xwayland_surface;
+		if (!u->node || !xs || xs->width <= 0 || xs->height <= 0) {
+			continue;
+		}
+		wl_list_for_each(output, &server.outputs, link) {
+			if (!output_is_usable(output)) {
+				continue;
+			}
+			struct wlr_box box;
+			wlr_output_layout_get_box(server.output_layout,
+				output->wlr_output, &box);
+			if (wlr_box_empty(&box)) {
+				continue;
+			}
+			if (xs->x <= box.x && xs->y <= box.y
+					&& xs->x + xs->width >= box.x + box.width
+					&& xs->y + xs->height >= box.y + box.height) {
+				wlr_scene_node_set_enabled(
+					&output->layer_tree[top]->node, false);
+			}
+		}
+	}
+#endif
 }
 
 /*
