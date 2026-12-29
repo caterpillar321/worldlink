@@ -35,6 +35,7 @@
 #include "labwc.h"
 #include "input/cursor.h"
 #include "sekai-anim.h"
+#include "sekai-outputs.h"
 #include "sekai-shell.h"
 #include "layers.h"
 #include "node.h"
@@ -536,7 +537,12 @@ configure_new_output(struct output *output)
 	wlr_log(WLR_DEBUG, "enable output %s", wlr_output->name);
 	wlr_output_state_set_enabled(&output->pending, true);
 
-	if (!output_test_auto(wlr_output, &output->pending,
+	/* SekaiOS: 저장된 설정이 있으면 처음부터 그 모드로 (sekai-outputs.c) — 기본 모드를 거치지 않아 화면이 안 꺼진다 */
+	struct sekai_output_conf sekai_conf = {0};
+	bool sekai_saved = sekai_output_conf_find(wlr_output, &sekai_conf)
+		&& sekai_output_conf_apply(wlr_output, &sekai_conf, &output->pending);
+
+	if (!sekai_saved && !output_test_auto(wlr_output, &output->pending,
 			/* is_client_request */ false)) {
 		wlr_log(WLR_INFO, "mode test failed for output %s",
 			wlr_output->name);
@@ -544,7 +550,7 @@ configure_new_output(struct output *output)
 		return;
 	}
 
-	if (rc.adaptive_sync == LAB_ADAPTIVE_SYNC_ENABLED) {
+	if (rc.adaptive_sync == LAB_ADAPTIVE_SYNC_ENABLED || (sekai_saved && sekai_conf.vrr)) {
 		output_enable_adaptive_sync(output, true);
 	}
 
@@ -557,6 +563,10 @@ configure_new_output(struct output *output)
 	 */
 	server.pending_output_layout_change++;
 	add_output_to_layout(output);
+	if (sekai_saved && sekai_conf.has_pos) {
+		wlr_output_layout_add(server.output_layout, wlr_output,
+			sekai_conf.x, sekai_conf.y);
+	}
 	server.pending_output_layout_change--;
 
 	/*
